@@ -55,7 +55,7 @@ const deriveKey = async (passphrase: string, salt: Uint8Array<ArrayBuffer>) => {
 
 const additionalData = (userId: string) => encoder.encode(`${APP_ID}:cloud-vault:${userId}:v1`);
 
-const encryptBackup = async (backup: LocalBackup, passphrase: string, userId: string): Promise<Envelope> => {
+export const encryptCloudBackup = async (backup: LocalBackup, passphrase: string, userId: string): Promise<Envelope> => {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const key = await deriveKey(passphrase, salt);
@@ -80,7 +80,7 @@ const encryptBackup = async (backup: LocalBackup, passphrase: string, userId: st
   return envelope;
 };
 
-const decryptBackup = async (value: unknown, passphrase: string, userId: string): Promise<LocalBackup> => {
+export const decryptCloudBackup = async (value: unknown, passphrase: string, userId: string): Promise<LocalBackup> => {
   const parsed = envelopeSchema.safeParse(value);
   if (!parsed.success) throw new Error("Cloud vault format is invalid or unsupported.");
   try {
@@ -134,12 +134,12 @@ export const syncEncryptedCloudVault = async (
     if (readError) throw new Error(`Could not read encrypted cloud vault: ${readError.message}`);
 
     if (remote) {
-      const remoteBackup = await decryptBackup(remote.payload, passphrase, userId);
+      const remoteBackup = await decryptCloudBackup(remote.payload, passphrase, userId);
       await mergeLocalData(remoteBackup);
     }
 
     const mergedBackup = await exportLocalData();
-    const payload = await encryptBackup(mergedBackup, passphrase, userId);
+    const payload = await encryptCloudBackup(mergedBackup, passphrase, userId);
     const nextVersion = (remote?.version ?? 0) + 1;
 
     if (remote) {
