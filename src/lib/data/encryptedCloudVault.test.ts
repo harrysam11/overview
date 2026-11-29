@@ -1,12 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-vi.mock("@/lib/local/backup", () => ({
-  backupCounts: vi.fn(),
-  exportLocalData: vi.fn(),
-  mergeLocalData: vi.fn(),
-  parseBackup: vi.fn(),
-}));
 import { localVaultDataSchema, type LocalBackup } from "@/lib/local/schema";
 import { decryptCloudBackup, encryptCloudBackup } from "./encryptedCloudVault";
 
