@@ -95,11 +95,9 @@ export const decryptCloudBackup = async (value: unknown, passphrase: string, use
     const result = parseBackup(decoder.decode(plaintext));
     if (!result.ok) throw new Error(result.error);
     return result.backup;
-  } catch (error) {
-    if (error instanceof Error && error.message !== "The operation failed for an operation-specific reason") {
-      throw new Error("Cloud passphrase is incorrect or the encrypted vault is damaged.");
-    }
-    throw error;
+  } catch {
+    // Web Crypto returns OperationError for AES-GCM authentication failures.
+    throw new Error("Cloud passphrase is incorrect or the encrypted vault is damaged.");
   }
 };
 
