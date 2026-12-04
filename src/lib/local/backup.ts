@@ -235,7 +235,7 @@ export const validateBackup = (backup: LocalBackup): ParseResult => {
 export const replaceLocalData = async (backup: LocalBackup, options: { trackDeletes?: boolean } = {}): Promise<void> => {
   const validated = validateBackup(backup);
   if (validated.ok === false) throw new LocalStoreError(validated.error);
-  await updateVaultData(() => backup.data, { trackDeletes: options.trackDeletes });
+  await updateVaultData(() => backup.data, { trackDeletes: options.trackDeletes === true });
 };
 
 const mergeTombstones = (left: SyncTombstone[], right: SyncTombstone[]): SyncTombstone[] => {
