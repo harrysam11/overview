@@ -9,6 +9,8 @@ import {
   localVaultDataSchema,
   LIMITS,
   type LocalBackup,
+  SYNC_COLLECTIONS,
+  type SyncTombstone,
 } from "./schema";
 import { readVaultData, updateVaultData } from "./vault";
 
@@ -236,13 +238,42 @@ export const replaceLocalData = async (backup: LocalBackup): Promise<void> => {
   await updateVaultData(() => backup.data);
 };
 
-export const mergeLocalData = async (incomingBackup: LocalBackup): Promise<LocalBackup> => {
+const mergeTombstones = (left: SyncTombstone[], right: SyncTombstone[]): SyncTombstone[] => {
+  const byKey = new Map<string, SyncTombstone>();
+  for (const item of [...left, ...right]) {
+    const key = `${item.collection}:${item.id}`;
+    const previous = byKey.get(key);
+    if (!previous || item.deleted_at > previous.deleted_at) byKey.set(key, item);
+  }
+  return Array.from(byKey.values());
+};
+
+const filterDeletedRows = (data: LocalBackup["data"], tombstones: SyncTombstone[]): LocalBackup["data"] => {
+  const blocked = new Set(tombstones.map((item) => `${item.collection}:${item.id}`));
+  const result = { ...data, sync_tombstones: tombstones };
+  for (const collection of SYNC_COLLECTIONS) {
+    const rows = (result as unknown as Record<string, unknown>)[collection];
+    if (Array.isArray(rows)) {
+      (result as unknown as Record<string, unknown>)[collection] = rows.filter((row) =>
+        !row || typeof row !== "object" || !("id" in row) ||
+        !blocked.has(`${collection}:${String((row as { id: unknown }).id)}`),
+      );
+    }
+  }
+  return result;
+};
+
+export const mergeLocalData = async (
+  incomingBackup: LocalBackup,
+  options: { emitChange?: boolean } = {},
+): Promise<LocalBackup> => {
   const validated = validateBackup(incomingBackup);
   if (validated.ok === false) throw new LocalStoreError(validated.error);
 
-  const incoming = incomingBackup.data;
-
-  const merged = await updateVaultData((current) => {
+  const merged = await updateVaultData((currentRaw) => {
+    const allTombstones = mergeTombstones(currentRaw.sync_tombstones || [], incomingBackup.data.sync_tombstones || []);
+    const current = filterDeletedRows(currentRaw, allTombstones);
+    const incoming = filterDeletedRows(incomingBackup.data, allTombstones);
     // 1. Habits
     const habitMap = new Map<string, (typeof current.habits)[0]>();
     for (const h of current.habits) habitMap.set(h.id, h);
@@ -519,8 +550,9 @@ export const mergeLocalData = async (incomingBackup: LocalBackup): Promise<Local
       stored_files: mergedFiles,
       ai_settings: mergedAiSettings,
       notification_settings: mergedNotifications,
+      sync_tombstones: allTombstones,
     };
-  });
+  }, { emitChange: options.emitChange });
 
   return {
     app: BACKUP_APP_ID,
