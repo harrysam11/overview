@@ -410,7 +410,7 @@ export const readVaultData = async (): Promise<LocalVaultData> => {
   }
 };
 
-export const updateVaultData = async (update: (data: LocalVaultData) => LocalVaultData, options: { emitChange?: boolean } = {}): Promise<LocalVaultData> => {
+export const updateVaultData = async (update: (data: LocalVaultData) => LocalVaultData, options: { emitChange?: boolean; trackDeletes?: boolean } = {}): Promise<LocalVaultData> => {
   const { key, salt } = requireUnlocked();
   return withMutationLock(async () => {
     const db = await getLocalDb();
@@ -427,7 +427,7 @@ export const updateVaultData = async (update: (data: LocalVaultData) => LocalVau
         proposedIds.set(collection, new Set(Array.isArray(rows) ? rows.map((row) => (row as { id: string }).id) : []));
       }
       const deletedAt = new Date().toISOString();
-      for (const collection of SYNC_COLLECTIONS) {
+      if (options.trackDeletes !== false) for (const collection of SYNC_COLLECTIONS) {
         const rows = (current as unknown as Record<string, unknown>)[collection];
         if (!Array.isArray(rows)) continue;
         const nextIds = proposedIds.get(collection)!;
