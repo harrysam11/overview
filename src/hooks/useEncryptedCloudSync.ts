@@ -87,6 +87,7 @@ export const useEncryptedCloudSync = (): void => {
 
     return () => {
       if (debounceTimer.current !== null) window.clearTimeout(debounceTimer.current);
+      if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
       window.removeEventListener(LOCAL_VAULT_CHANGED_EVENT, scheduleSync);
       window.removeEventListener(CLOUD_SYNC_CONFIG_CHANGED_EVENT, scheduleSync);
       window.removeEventListener("online", scheduleSync);
