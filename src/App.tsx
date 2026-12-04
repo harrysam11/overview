@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { isLocalMode } from "./lib/appMode";
 import { LocalVaultGate } from "./components/LocalVaultGate";
+import { useEncryptedCloudSync } from "./hooks/useEncryptedCloudSync";
 const CloudAuthGate = lazy(() => import("./components/CloudAuthGate").then((m) => ({ default: m.CloudAuthGate })));
 import Landing from "./pages/Landing";
 import LifeOS from "./pages/LifeOS";
@@ -75,6 +76,11 @@ const cloudRoutes = (
   </>
 );
 
+const LocalVaultSyncBridge = () => {
+  useEncryptedCloudSync();
+  return null;
+};
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
@@ -88,6 +94,7 @@ const App = () => (
         )}
         {isLocalMode ? (
           <LocalVaultGate>
+            <LocalVaultSyncBridge />
             <BrowserRouter>
               <Suspense fallback={<Loading />}>
                 <Routes>
