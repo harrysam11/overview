@@ -188,7 +188,7 @@ export const LocalData = () => {
     if (!pending) return;
     setBusy(true);
     try {
-      await replaceLocalData(pending);
+      await replaceLocalData(pending, { trackDeletes: true });
       toast({ title: "Backup restored (Full Replace)" });
       setPending(null);
       setPendingText(null);
