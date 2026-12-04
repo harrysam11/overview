@@ -52,6 +52,8 @@ import {
   setPassphraseHint,
   changePassphrase,
   getLastBackupTime,
+  getCloudSyncPassphrase,
+  clearCloudSyncPassphrase,
   setCloudSyncPassphrase,
 } from "@/lib/local/vault";
 import { migrateFromCloudAccount } from "@/lib/data/cloudMigration";
@@ -95,6 +97,7 @@ export const LocalData = () => {
   const [cloudPushBusy, setCloudPushBusy] = useState(false);
   const [cloudPushError, setCloudPushError] = useState("");
   const [cloudPassphrase, setCloudPassphrase] = useState("");
+  const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
 
   const refreshMetadata = async () => {
     try {
@@ -111,6 +114,7 @@ export const LocalData = () => {
       setHint(savedHint);
       const backupTime = await getLastBackupTime();
       setLastBackup(backupTime);
+      setCloudSyncEnabled(Boolean(await getCloudSyncPassphrase()));
     } catch {
       // non-fatal
     }
@@ -271,6 +275,17 @@ export const LocalData = () => {
   };
 
 
+  const handleDisableCloudSync = async () => {
+    try {
+      await clearCloudSyncPassphrase();
+      await supabase.auth.signOut();
+      setCloudSyncEnabled(false);
+      toast({ title: "Automatic cloud sync disabled", description: "Your local encrypted vault remains available on this device." });
+    } catch (error) {
+      toast({ description: error instanceof Error ? error.message : "Could not disable cloud sync.", variant: "destructive" });
+    }
+  };
+
   const handleLocalToCloudMigration = async () => {
     setCloudPushError("");
     if (!cloudEmail || !cloudPassword) {
@@ -294,6 +309,7 @@ export const LocalData = () => {
       // The cloud passphrase is wrapped by the unlocked local vault key before
       // it is stored in IndexedDB. It is never stored as plaintext.
       await setCloudSyncPassphrase(cloudPassphrase);
+      setCloudSyncEnabled(true);
       const c = result.counts;
       toast({
         title: result.restoredRemote ? "Encrypted cloud vault synced" : "Encrypted cloud vault created",
@@ -463,10 +479,17 @@ export const LocalData = () => {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button variant="outline" onClick={() => { setCloudPushError(""); setCloudPushOpen(true); }}>
-              <CloudUpload className="mr-2 h-4 w-4" />
-              Enable Encrypted Auto Sync
-            </Button>
+            {cloudSyncEnabled ? (
+              <div className="space-y-3">
+                <p className="text-sm text-emerald-600">Encrypted auto-sync is enabled for this device while the vault is unlocked and online.</p>
+                <Button variant="outline" onClick={handleDisableCloudSync}>Disable Automatic Sync</Button>
+              </div>
+            ) : (
+              <Button variant="outline" onClick={() => { setCloudPushError(""); setCloudPushOpen(true); }}>
+                <CloudUpload className="mr-2 h-4 w-4" />
+                Enable Encrypted Auto Sync
+              </Button>
+            )}
             <p className="mt-3 text-xs text-muted-foreground">
               Cloud passphrase is separate from your account password. It is stored on this device only as ciphertext encrypted by your local vault key. Use the same cloud passphrase on your other devices.
             </p>
