@@ -232,10 +232,10 @@ export const validateBackup = (backup: LocalBackup): ParseResult => {
   return { ok: true, backup };
 };
 
-export const replaceLocalData = async (backup: LocalBackup): Promise<void> => {
+export const replaceLocalData = async (backup: LocalBackup, options: { trackDeletes?: boolean } = {}): Promise<void> => {
   const validated = validateBackup(backup);
   if (validated.ok === false) throw new LocalStoreError(validated.error);
-  await updateVaultData(() => backup.data);
+  await updateVaultData(() => backup.data, { trackDeletes: options.trackDeletes });
 };
 
 const mergeTombstones = (left: SyncTombstone[], right: SyncTombstone[]): SyncTombstone[] => {
