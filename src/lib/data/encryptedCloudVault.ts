@@ -125,7 +125,7 @@ export const syncEncryptedCloudVault = async (
   }
 
   const userId = user.id;
-  {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const { data: remote, error: readError } = await supabase
       .from("encrypted_vaults")
       .select("payload, version")
@@ -151,7 +151,7 @@ export const syncEncryptedCloudVault = async (
         .select("version")
         .maybeSingle();
       if (updateError) throw new Error(`Could not update encrypted cloud vault: ${updateError.message}`);
-      if (!updated) throw new Error("Another device synced at the same time. Your local and cloud data are safe; sync again.");
+      if (!updated) continue;
     } else {
       const { error: insertError } = await supabase.from("encrypted_vaults").insert({
         user_id: userId,
@@ -159,7 +159,7 @@ export const syncEncryptedCloudVault = async (
         version: nextVersion,
       });
       if (insertError) {
-        if (insertError.code === "23505") throw new Error("A cloud vault was created by another device. Sync again to merge it safely.");
+        if (insertError.code === "23505") continue;
         throw new Error(`Could not create encrypted cloud vault: ${insertError.message}`);
       }
     }
@@ -170,4 +170,5 @@ export const syncEncryptedCloudVault = async (
       restoredRemote: Boolean(remote),
     };
   }
+  throw new Error("Cloud vault changed repeatedly during sync. Your local data is safe; try again shortly.");
 };
