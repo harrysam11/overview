@@ -52,9 +52,11 @@ import {
   setPassphraseHint,
   changePassphrase,
   getLastBackupTime,
+  setCloudSyncPassphrase,
 } from "@/lib/local/vault";
 import { migrateFromCloudAccount } from "@/lib/data/cloudMigration";
 import { syncEncryptedCloudVault } from "@/lib/data/encryptedCloudVault";
+import { supabase } from "@/integrations/supabase/client";
 import { LocalVaultLockButton } from "@/components/LocalVaultLockButton";
 
 export const LocalData = () => {
@@ -281,10 +283,17 @@ export const LocalData = () => {
     }
     setCloudPushBusy(true);
     try {
-      const result = await syncEncryptedCloudVault(
-        { email: cloudEmail, password: cloudPassword },
-        cloudPassphrase,
-      );
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email: cloudEmail,
+        password: cloudPassword,
+      });
+      if (authError || !authData.user) {
+        throw new Error(authError?.message || "Cloud authentication failed.");
+      }
+      const result = await syncEncryptedCloudVault(cloudPassphrase);
+      // The cloud passphrase is wrapped by the unlocked local vault key before
+      // it is stored in IndexedDB. It is never stored as plaintext.
+      await setCloudSyncPassphrase(cloudPassphrase);
       const c = result.counts;
       toast({
         title: result.restoredRemote ? "Encrypted cloud vault synced" : "Encrypted cloud vault created",
@@ -456,10 +465,10 @@ export const LocalData = () => {
           <CardContent>
             <Button variant="outline" onClick={() => { setCloudPushError(""); setCloudPushOpen(true); }}>
               <CloudUpload className="mr-2 h-4 w-4" />
-              Upload Local Data to Cloud
+              Enable Encrypted Auto Sync
             </Button>
             <p className="mt-3 text-xs text-muted-foreground">
-              Cloud passphrase is separate from your account password. The same cloud passphrase is required on every device. Losing it means the cloud snapshot cannot be decrypted.
+              Cloud passphrase is separate from your account password. It is stored on this device only as ciphertext encrypted by your local vault key. Use the same cloud passphrase on your other devices.
             </p>
           </CardContent>
         </Card>
@@ -613,7 +622,7 @@ export const LocalData = () => {
       }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Upload Local Vault to Cloud</DialogTitle>
+            <DialogTitle>Connect Encrypted Cloud Sync</DialogTitle>
             <DialogDescription>
               Sign in to the cloud account that should receive this data. Supported records are merged using their existing IDs and date keys. If a check-in or journal entry already exists for the same date, the local version wins. Nothing is deleted from this device; this operation can be safely retried if interrupted.
             </DialogDescription>
@@ -652,7 +661,7 @@ export const LocalData = () => {
                 value={cloudPassphrase}
                 onChange={(e) => setCloudPassphrase(e.target.value)}
               />
-              <p className="text-xs text-muted-foreground">Use a strong, unique passphrase of at least 12 characters. It is never sent to Supabase or saved by HabitFlow.</p>
+              <p className="text-xs text-muted-foreground">Use a strong, unique passphrase of at least 12 characters. It is never sent to Supabase. HabitFlow stores only a locally encrypted copy, protected by your local vault passphrase.</p>
             </div>
             {cloudPushError && <p className="text-sm text-destructive" role="alert">{cloudPushError}</p>}
           </div>
@@ -668,7 +677,7 @@ export const LocalData = () => {
                   Uploading data…
                 </>
               ) : (
-                "Confirm & Upload"
+                "Connect & Sync"
               )}
             </Button>
           </DialogFooter>
