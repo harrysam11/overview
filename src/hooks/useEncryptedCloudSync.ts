@@ -16,6 +16,8 @@ export const useEncryptedCloudSync = (): void => {
   const syncing = useRef(false);
   const rerun = useRef(false);
   const debounceTimer = useRef<number | null>(null);
+  const retryTimer = useRef<number | null>(null);
+  const retryDelay = useRef(5_000);
 
   const syncNow = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.onLine) return;
@@ -33,10 +35,23 @@ export const useEncryptedCloudSync = (): void => {
       if (error || !data.session) return;
 
       await syncEncryptedCloudVault(passphrase);
+      retryDelay.current = 5_000;
+      if (retryTimer.current !== null) {
+        window.clearTimeout(retryTimer.current);
+        retryTimer.current = null;
+      }
     } catch (error) {
       // Local writes are already committed in the encrypted IndexedDB vault.
       // A later online/focus/change event retries without discarding anything.
       console.warn("Encrypted cloud sync is pending:", error);
+      if (navigator.onLine && retryTimer.current === null) {
+        const delay = retryDelay.current;
+        retryDelay.current = Math.min(60_000, retryDelay.current * 2);
+        retryTimer.current = window.setTimeout(() => {
+          retryTimer.current = null;
+          void syncNow();
+        }, delay);
+      }
     } finally {
       syncing.current = false;
       if (rerun.current) {
@@ -49,6 +64,7 @@ export const useEncryptedCloudSync = (): void => {
   useEffect(() => {
     const scheduleSync = () => {
       if (debounceTimer.current !== null) window.clearTimeout(debounceTimer.current);
+      if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
       debounceTimer.current = window.setTimeout(() => {
         debounceTimer.current = null;
         void syncNow();
