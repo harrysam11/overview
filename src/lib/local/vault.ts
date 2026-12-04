@@ -420,7 +420,7 @@ export const updateVaultData = async (update: (data: LocalVaultData) => LocalVau
       const current = await decryptVaultRecord(record, key);
       const proposed = localVaultDataSchema.parse(update(current));
       const tombstones = new Map<string, SyncTombstone>();
-      for (const item of proposed.sync_tombstones || []) tombstones.set(`${item.collection}:${item.id}`, item);
+      for (const item of [...(current.sync_tombstones || []), ...(proposed.sync_tombstones || [])]) tombstones.set(`${item.collection}:${item.id}`, item);
       const proposedIds = new Map<string, Set<string>>();
       for (const collection of SYNC_COLLECTIONS) {
         const rows = (proposed as unknown as Record<string, unknown>)[collection];
