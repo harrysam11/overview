@@ -52,9 +52,13 @@ import {
   setPassphraseHint,
   changePassphrase,
   getLastBackupTime,
+  getCloudSyncPassphrase,
+  clearCloudSyncPassphrase,
+  setCloudSyncPassphrase,
 } from "@/lib/local/vault";
 import { migrateFromCloudAccount } from "@/lib/data/cloudMigration";
 import { syncEncryptedCloudVault } from "@/lib/data/encryptedCloudVault";
+import { supabase } from "@/integrations/supabase/client";
 import { LocalVaultLockButton } from "@/components/LocalVaultLockButton";
 
 export const LocalData = () => {
@@ -93,6 +97,7 @@ export const LocalData = () => {
   const [cloudPushBusy, setCloudPushBusy] = useState(false);
   const [cloudPushError, setCloudPushError] = useState("");
   const [cloudPassphrase, setCloudPassphrase] = useState("");
+  const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
 
   const refreshMetadata = async () => {
     try {
@@ -109,6 +114,7 @@ export const LocalData = () => {
       setHint(savedHint);
       const backupTime = await getLastBackupTime();
       setLastBackup(backupTime);
+      setCloudSyncEnabled(Boolean(await getCloudSyncPassphrase()));
     } catch {
       // non-fatal
     }
@@ -182,7 +188,7 @@ export const LocalData = () => {
     if (!pending) return;
     setBusy(true);
     try {
-      await replaceLocalData(pending);
+      await replaceLocalData(pending, { trackDeletes: true });
       toast({ title: "Backup restored (Full Replace)" });
       setPending(null);
       setPendingText(null);
@@ -269,6 +275,17 @@ export const LocalData = () => {
   };
 
 
+  const handleDisableCloudSync = async () => {
+    try {
+      await clearCloudSyncPassphrase();
+      await supabase.auth.signOut();
+      setCloudSyncEnabled(false);
+      toast({ title: "Automatic cloud sync disabled", description: "Your local encrypted vault remains available on this device." });
+    } catch (error) {
+      toast({ description: error instanceof Error ? error.message : "Could not disable cloud sync.", variant: "destructive" });
+    }
+  };
+
   const handleLocalToCloudMigration = async () => {
     setCloudPushError("");
     if (!cloudEmail || !cloudPassword) {
@@ -281,10 +298,18 @@ export const LocalData = () => {
     }
     setCloudPushBusy(true);
     try {
-      const result = await syncEncryptedCloudVault(
-        { email: cloudEmail, password: cloudPassword },
-        cloudPassphrase,
-      );
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email: cloudEmail,
+        password: cloudPassword,
+      });
+      if (authError || !authData.user) {
+        throw new Error(authError?.message || "Cloud authentication failed.");
+      }
+      const result = await syncEncryptedCloudVault(cloudPassphrase);
+      // The cloud passphrase is wrapped by the unlocked local vault key before
+      // it is stored in IndexedDB. It is never stored as plaintext.
+      await setCloudSyncPassphrase(cloudPassphrase);
+      setCloudSyncEnabled(true);
       const c = result.counts;
       toast({
         title: result.restoredRemote ? "Encrypted cloud vault synced" : "Encrypted cloud vault created",
@@ -454,12 +479,19 @@ export const LocalData = () => {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button variant="outline" onClick={() => { setCloudPushError(""); setCloudPushOpen(true); }}>
-              <CloudUpload className="mr-2 h-4 w-4" />
-              Upload Local Data to Cloud
-            </Button>
+            {cloudSyncEnabled ? (
+              <div className="space-y-3">
+                <p className="text-sm text-emerald-600">Encrypted auto-sync is enabled for this device while the vault is unlocked and online.</p>
+                <Button variant="outline" onClick={handleDisableCloudSync}>Disable Automatic Sync</Button>
+              </div>
+            ) : (
+              <Button variant="outline" onClick={() => { setCloudPushError(""); setCloudPushOpen(true); }}>
+                <CloudUpload className="mr-2 h-4 w-4" />
+                Enable Encrypted Auto Sync
+              </Button>
+            )}
             <p className="mt-3 text-xs text-muted-foreground">
-              Cloud passphrase is separate from your account password. The same cloud passphrase is required on every device. Losing it means the cloud snapshot cannot be decrypted.
+              Cloud passphrase is separate from your account password. It is stored on this device only as ciphertext encrypted by your local vault key. Use the same cloud passphrase on your other devices.
             </p>
           </CardContent>
         </Card>
@@ -613,7 +645,7 @@ export const LocalData = () => {
       }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Upload Local Vault to Cloud</DialogTitle>
+            <DialogTitle>Connect Encrypted Cloud Sync</DialogTitle>
             <DialogDescription>
               Sign in to the cloud account that should receive this data. Supported records are merged using their existing IDs and date keys. If a check-in or journal entry already exists for the same date, the local version wins. Nothing is deleted from this device; this operation can be safely retried if interrupted.
             </DialogDescription>
@@ -652,7 +684,7 @@ export const LocalData = () => {
                 value={cloudPassphrase}
                 onChange={(e) => setCloudPassphrase(e.target.value)}
               />
-              <p className="text-xs text-muted-foreground">Use a strong, unique passphrase of at least 12 characters. It is never sent to Supabase or saved by HabitFlow.</p>
+              <p className="text-xs text-muted-foreground">Use a strong, unique passphrase of at least 12 characters. It is never sent to Supabase. HabitFlow stores only a locally encrypted copy, protected by your local vault passphrase.</p>
             </div>
             {cloudPushError && <p className="text-sm text-destructive" role="alert">{cloudPushError}</p>}
           </div>
@@ -668,7 +700,7 @@ export const LocalData = () => {
                   Uploading data…
                 </>
               ) : (
-                "Confirm & Upload"
+                "Connect & Sync"
               )}
             </Button>
           </DialogFooter>

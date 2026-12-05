@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { calculateDayPoints } from "@/lib/habitScoring";
 import { localHabitStore as store } from "@/lib/data/localHabitStore";
 import { resolveAppMode } from "@/lib/appMode";
-import { exportLocalData, parseBackup, replaceLocalData } from "./backup";
+import { exportLocalData, mergeLocalData, parseBackup, replaceLocalData } from "./backup";
 import { closeLocalDb, getLocalDb, newId, nowIso } from "./localDb";
 import { BACKUP_SCHEMA_VERSION, LIMITS } from "./schema";
-import { decryptBackupWithPassphrase, exportEncryptedBackup, hasEncryptedVault, lockLocalVault, readVaultData, unlockLocalVault, updateVaultData } from "./vault";
+import { changePassphrase, clearCloudSyncPassphrase, decryptBackupWithPassphrase, exportEncryptedBackup, getCloudSyncPassphrase, hasEncryptedVault, lockLocalVault, readVaultData, setCloudSyncPassphrase, unlockLocalVault, updateVaultData } from "./vault";
 
 const PASSPHRASE = "HabitFlow local test passphrase";
 
@@ -150,6 +150,49 @@ describe("passphrase vault", () => {
 
   it("rejects too-short passphrases", async () => {
     await expect(unlockLocalVault("short")).rejects.toThrow("12 and 1,024");
+  });
+});
+
+describe("encrypted cloud sync safety", () => {
+  it("keeps the cloud passphrase encrypted under the local vault key and rewraps it after a local passphrase change", async () => {
+    await unlock();
+    const cloudPassphrase = "Synthetic cloud sync passphrase";
+    await setCloudSyncPassphrase(cloudPassphrase);
+    const db = await getLocalDb();
+    const stored = await db.get("meta", "cloud_sync_secret");
+    expect(JSON.stringify(stored)).not.toContain(cloudPassphrase);
+    await expect(getCloudSyncPassphrase()).resolves.toBe(cloudPassphrase);
+
+    await changePassphrase("A different local vault passphrase");
+    await expect(getCloudSyncPassphrase()).resolves.toBe(cloudPassphrase);
+    lockLocalVault();
+    await expect(unlockLocalVault(PASSPHRASE)).rejects.toThrow("Passphrase is incorrect");
+    await unlockLocalVault("A different local vault passphrase");
+    await expect(getCloudSyncPassphrase()).resolves.toBe(cloudPassphrase);
+    await clearCloudSyncPassphrase();
+    await expect(getCloudSyncPassphrase()).resolves.toBeNull();
+  });
+
+  it("records local deletions and prevents an older cloud snapshot from resurrecting deleted records", async () => {
+    await unlock();
+    const task = { id: "task-to-delete", title: "Synthetic task", done: false };
+    await updateVaultData((data) => ({ ...data, tasks: [...data.tasks, task] }));
+    const staleRemote = await exportLocalData();
+
+    await updateVaultData((data) => ({
+      ...data,
+      tasks: data.tasks.filter((item) => item.id !== task.id),
+    }));
+    expect((await readVaultData()).sync_tombstones).toContainEqual(
+      expect.objectContaining({ collection: "tasks", id: task.id }),
+    );
+
+    await mergeLocalData(staleRemote);
+    const afterMerge = await readVaultData();
+    expect(afterMerge.tasks.some((item) => item.id === task.id)).toBe(false);
+    expect(afterMerge.sync_tombstones).toContainEqual(
+      expect.objectContaining({ collection: "tasks", id: task.id }),
+    );
   });
 });
 

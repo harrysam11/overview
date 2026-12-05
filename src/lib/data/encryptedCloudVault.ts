@@ -113,17 +113,19 @@ export interface EncryptedCloudSyncResult {
  * A compare-and-swap version update prevents silently overwriting concurrent syncs.
  */
 export const syncEncryptedCloudVault = async (
-  credentials: { email: string; password: string },
   passphrase: string,
 ): Promise<EncryptedCloudSyncResult> => {
   if (passphrase.length < 12 || passphrase.length > 1024) {
     throw new Error("Use a cloud passphrase between 12 and 1,024 characters.");
   }
-  const { data: authData, error: authError } = await supabase.auth.signInWithPassword(credentials);
-  if (authError || !authData.user) throw new Error(authError?.message || "Cloud authentication failed.");
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  const user = sessionData.session?.user;
+  if (sessionError || !user) {
+    throw new Error("Connect your owner cloud account from Local Data before automatic sync can start.");
+  }
 
-  const userId = authData.user.id;
-  try {
+  const userId = user.id;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const { data: remote, error: readError } = await supabase
       .from("encrypted_vaults")
       .select("payload, version")
@@ -133,7 +135,7 @@ export const syncEncryptedCloudVault = async (
 
     if (remote) {
       const remoteBackup = await decryptCloudBackup(remote.payload, passphrase, userId);
-      await mergeLocalData(remoteBackup);
+      await mergeLocalData(remoteBackup, { emitChange: false });
     }
 
     const mergedBackup = await exportLocalData();
@@ -149,7 +151,7 @@ export const syncEncryptedCloudVault = async (
         .select("version")
         .maybeSingle();
       if (updateError) throw new Error(`Could not update encrypted cloud vault: ${updateError.message}`);
-      if (!updated) throw new Error("Another device synced at the same time. Your local and cloud data are safe; sync again.");
+      if (!updated) continue;
     } else {
       const { error: insertError } = await supabase.from("encrypted_vaults").insert({
         user_id: userId,
@@ -157,7 +159,7 @@ export const syncEncryptedCloudVault = async (
         version: nextVersion,
       });
       if (insertError) {
-        if (insertError.code === "23505") throw new Error("A cloud vault was created by another device. Sync again to merge it safely.");
+        if (insertError.code === "23505") continue;
         throw new Error(`Could not create encrypted cloud vault: ${insertError.message}`);
       }
     }
@@ -167,7 +169,6 @@ export const syncEncryptedCloudVault = async (
       counts: backupCounts(mergedBackup),
       restoredRemote: Boolean(remote),
     };
-  } finally {
-    await supabase.auth.signOut().catch(() => {});
   }
+  throw new Error("Cloud vault changed repeatedly during sync. Your local data is safe; try again shortly.");
 };

@@ -16,11 +16,17 @@ import {
   type LocalProject,
   type LocalTask,
   type LocalVaultData,
+  SYNC_COLLECTIONS,
+  type SyncTombstone,
 } from "./schema";
 
 const PBKDF2_ITERATIONS = 310_000;
 const VAULT_ID = "primary" as const;
 const BACKUP_KIND = "encrypted-backup" as const;
+export const LOCAL_VAULT_CHANGED_EVENT = "habitflow:local-vault-changed";
+export const CLOUD_SYNC_CONFIG_CHANGED_EVENT = "habitflow:cloud-sync-config-changed";
+const CLOUD_SECRET_META_KEY = "cloud_sync_secret";
+const CLOUD_SECRET_AAD = new TextEncoder().encode("habitflow:cloud-sync-secret:v1");
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -263,16 +269,20 @@ export const changePassphrase = async (newPassphrase: string, newHint?: string |
   const currentRecord = await db.get("vault", VAULT_ID);
   if (!currentRecord) throw new LocalVaultError("Encrypted local data could not be found.");
   const currentData = await decryptVaultRecord(currentRecord, key);
+  const storedCloudSecret = await db.get("meta", CLOUD_SECRET_META_KEY);
+  const cloudSecret = storedCloudSecret ? await decryptCloudSecret(storedCloudSecret, key) : null;
 
   const newSalt = randomBytes(16);
   const newKey = await deriveKey(newPassphrase, newSalt);
   const payload = await encryptJson(currentData, newKey, newSalt);
+  const rewrappedCloudSecret = cloudSecret ? await encryptCloudSecret(cloudSecret, newKey) : null;
 
   await withMutationLock(async () => {
     const tx = db.transaction(["vault", "meta"], "readwrite");
     const vaultStore = tx.objectStore("vault");
     const metaStore = tx.objectStore("meta");
     const latest = await vaultStore.get(VAULT_ID);
+    if (rewrappedCloudSecret) await metaStore.put(rewrappedCloudSecret, CLOUD_SECRET_META_KEY);
     await vaultStore.put({ id: VAULT_ID, ...payload, revision: (latest?.revision ?? 0) + 1 });
     if (newHint !== undefined) {
       if (newHint && newHint.trim()) {
@@ -291,6 +301,87 @@ export const changePassphrase = async (newPassphrase: string, newHint?: string |
 export const lockLocalVault = () => {
   activeKey = null;
   activeSalt = null;
+};
+
+const encryptCloudSecret = async (secret: string, key: CryptoKey) => {
+  const iv = randomBytes(12);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: CLOUD_SECRET_AAD, tagLength: 128 },
+    key,
+    encoder.encode(secret),
+  );
+  return { version: 1, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) };
+};
+
+const decryptCloudSecret = async (value: unknown, key: CryptoKey): Promise<string> => {
+  if (!value || typeof value !== "object") throw new LocalVaultError("Saved cloud sync settings are invalid.");
+  const candidate = value as { version?: unknown; iv?: unknown; ciphertext?: unknown };
+  if (candidate.version !== 1 || typeof candidate.iv !== "string" || typeof candidate.ciphertext !== "string") {
+    throw new LocalVaultError("Saved cloud sync settings are invalid.");
+  }
+  try {
+    const plaintext = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromBase64(candidate.iv), additionalData: CLOUD_SECRET_AAD, tagLength: 128 },
+      key,
+      fromBase64(candidate.ciphertext),
+    );
+    return decoder.decode(plaintext);
+  } catch (error) {
+    throw new LocalVaultError("Saved cloud sync settings could not be unlocked. Reconnect cloud sync.", error);
+  }
+};
+
+const notifyVaultChanged = (eventName = LOCAL_VAULT_CHANGED_EVENT) => {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(eventName));
+};
+
+export const setCloudSyncPassphrase = async (passphrase: string): Promise<void> => {
+  if (passphrase.length < 12 || passphrase.length > 1024) {
+    throw new LocalVaultError("Use a cloud passphrase between 12 and 1,024 characters.");
+  }
+  const { key } = requireUnlocked();
+  const db = await getLocalDb();
+  const encrypted = await encryptCloudSecret(passphrase, key);
+  await db.put("meta", encrypted, CLOUD_SECRET_META_KEY);
+  notifyVaultChanged(CLOUD_SYNC_CONFIG_CHANGED_EVENT);
+};
+
+export const getCloudSyncPassphrase = async (): Promise<string | null> => {
+  const { key } = requireUnlocked();
+  const db = await getLocalDb();
+  const encrypted = await db.get("meta", CLOUD_SECRET_META_KEY);
+  if (!encrypted) return null;
+  return decryptCloudSecret(encrypted, key);
+};
+
+export const clearCloudSyncPassphrase = async (): Promise<void> => {
+  const db = await getLocalDb();
+  await db.delete("meta", CLOUD_SECRET_META_KEY);
+  notifyVaultChanged(CLOUD_SYNC_CONFIG_CHANGED_EVENT);
+};
+
+const mergeSyncTombstones = (current: SyncTombstone[], incoming: SyncTombstone[]): SyncTombstone[] => {
+  const merged = new Map<string, SyncTombstone>();
+  for (const item of [...current, ...incoming]) {
+    const key = `${item.collection}:${item.id}`;
+    const previous = merged.get(key);
+    if (!previous || item.deleted_at > previous.deleted_at) merged.set(key, item);
+  }
+  return Array.from(merged.values());
+};
+
+const applySyncTombstones = (data: LocalVaultData, tombstones: SyncTombstone[]): LocalVaultData => {
+  const blocked = new Set(tombstones.map((item) => `${item.collection}:${item.id}`));
+  const next = { ...data, sync_tombstones: tombstones } as LocalVaultData;
+  for (const collection of SYNC_COLLECTIONS) {
+    const rows = (next as unknown as Record<string, unknown>)[collection];
+    if (Array.isArray(rows)) {
+      (next as unknown as Record<string, unknown>)[collection] =
+        rows.filter((row) => !row || typeof row !== "object" || !("id" in row) ||
+          !blocked.has(`${collection}:${String((row as { id: unknown }).id)}`));
+    }
+  }
+  return next;
 };
 
 const requireUnlocked = () => {
@@ -319,7 +410,7 @@ export const readVaultData = async (): Promise<LocalVaultData> => {
   }
 };
 
-export const updateVaultData = async (update: (data: LocalVaultData) => LocalVaultData): Promise<LocalVaultData> => {
+export const updateVaultData = async (update: (data: LocalVaultData) => LocalVaultData, options: { emitChange?: boolean; trackDeletes?: boolean } = {}): Promise<LocalVaultData> => {
   const { key, salt } = requireUnlocked();
   return withMutationLock(async () => {
     const db = await getLocalDb();
@@ -327,8 +418,29 @@ export const updateVaultData = async (update: (data: LocalVaultData) => LocalVau
       const record = await db.get("vault", VAULT_ID);
       if (!record) throw new LocalVaultError("Encrypted local data could not be found.");
       const current = await decryptVaultRecord(record, key);
-      const next = localVaultDataSchema.parse(update(current));
-      const payload = await encryptJson(next, key, salt);
+      const proposed = localVaultDataSchema.parse(update(current));
+      const tombstones = new Map<string, SyncTombstone>();
+      for (const item of [...(current.sync_tombstones || []), ...(proposed.sync_tombstones || [])]) tombstones.set(`${item.collection}:${item.id}`, item);
+      const proposedIds = new Map<string, Set<string>>();
+      for (const collection of SYNC_COLLECTIONS) {
+        const rows = (proposed as unknown as Record<string, unknown>)[collection];
+        proposedIds.set(collection, new Set(Array.isArray(rows) ? rows.map((row) => (row as { id: string }).id) : []));
+      }
+      const deletedAt = new Date().toISOString();
+      if (options.trackDeletes !== false) for (const collection of SYNC_COLLECTIONS) {
+        const rows = (current as unknown as Record<string, unknown>)[collection];
+        if (!Array.isArray(rows)) continue;
+        const nextIds = proposedIds.get(collection)!;
+        for (const row of rows as Array<{ id: string }>) {
+          if (!nextIds.has(row.id)) tombstones.set(`${collection}:${row.id}`, {
+            collection,
+            id: row.id,
+            deleted_at: deletedAt,
+          });
+        }
+      }
+      const safeNext = applySyncTombstones(proposed, Array.from(tombstones.values()));
+      const payload = await encryptJson(safeNext, key, salt);
       const tx = db.transaction("vault", "readwrite");
       const store = tx.objectStore("vault");
       const latest = await store.get(VAULT_ID);
@@ -339,7 +451,8 @@ export const updateVaultData = async (update: (data: LocalVaultData) => LocalVau
       }
       await store.put({ id: VAULT_ID, ...payload, revision: (latest.revision ?? 0) + 1 });
       await tx.done;
-      return next;
+      if (options.emitChange !== false) notifyVaultChanged();
+      return safeNext;
     }
     throw new LocalVaultError("Another tab is updating data. Please retry.");
   });

@@ -269,6 +269,25 @@ export const localInvestmentAssetSchema = z.object({
 });
 export type LocalInvestmentAsset = z.infer<typeof localInvestmentAssetSchema>;
 
+export const syncTombstoneSchema = z.object({
+  collection: z.enum([
+    "habits", "daily_records", "journal_entries", "tasks", "projects", "weekly_plans",
+    "goals", "milestones", "diary_entries", "diary_entry_habits", "idea_categories",
+    "idea_cards", "user_badges", "shortcuts", "challenges", "challenge_participants",
+    "notes", "finance_transactions", "finance_budgets", "investment_assets", "stored_files",
+  ]),
+  id: z.string().min(1).max(100),
+  deleted_at: timestamp,
+});
+export type SyncTombstone = z.infer<typeof syncTombstoneSchema>;
+
+export const SYNC_COLLECTIONS = [
+  "habits", "daily_records", "journal_entries", "tasks", "projects", "weekly_plans",
+  "goals", "milestones", "diary_entries", "diary_entry_habits", "idea_categories",
+  "idea_cards", "user_badges", "shortcuts", "challenges", "challenge_participants",
+  "notes", "finance_transactions", "finance_budgets", "investment_assets", "stored_files",
+] as const;
+
 export const localStoredFileSchema = z.object({
   id: id,
   name: z.string().trim().min(1).max(255),
@@ -332,6 +351,7 @@ export const localVaultDataSchema = z.object({
     evening_time: "21:00",
     last_notified_date: "",
   }),
+  sync_tombstones: z.array(syncTombstoneSchema).max(100_000).default([]),
 });
 
 export type LocalVaultData = z.infer<typeof localVaultDataSchema>;
