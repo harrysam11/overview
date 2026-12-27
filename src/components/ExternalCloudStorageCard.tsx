@@ -149,13 +149,13 @@ export const ExternalCloudStorageCard = () => {
 
 
   const chooseLocalFolder = async () => {
-    const picker = (window as unknown as { showDirectoryPicker?: (options: { mode: "readwrite" }) => Promise<LocalDirectoryHandle> }).showDirectoryPicker;
-    if (!picker) {
+    const browserWindow = window as unknown as { showDirectoryPicker?: (options: { mode: "readwrite" }) => Promise<LocalDirectoryHandle> };
+    if (!browserWindow.showDirectoryPicker) {
       toast({ title: "Folder access unavailable", description: "This browser does not support secure folder access. Use the Android SAF companion or a supported desktop browser.", variant: "destructive" });
       return;
     }
     try {
-      const handle = await picker({ mode: "readwrite" });
+      const handle = await browserWindow.showDirectoryPicker({ mode: "readwrite" });
       setLocalDirectory(handle);
       setStatus("Local folder selected for this browser session. No folder contents are read until you choose a backup or restore action.");
     } catch (error) {
