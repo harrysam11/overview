@@ -17,10 +17,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("external provider adapters", () => {
   it.each([
-    ["Google Drive", createGoogleDriveProvider],
-    ["OneDrive", createOneDriveProvider],
-    ["Dropbox", createDropboxProvider],
-  ])("%s uploads only the encrypted envelope and opaque object name", async (_label, factory) => {
+    { label: "Google Drive", factory: createGoogleDriveProvider },
+    { label: "OneDrive", factory: createOneDriveProvider },
+    { label: "Dropbox", factory: createDropboxProvider },
+  ])("$label uploads only the encrypted envelope and opaque object name", async ({ factory }) => {
     const encrypted = await envelope();
     const objectName = createOpaqueExternalObjectName();
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
