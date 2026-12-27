@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Cloud, CloudDownload, CloudUpload, Link2, LockKeyhole, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
+import { Cloud, CloudDownload, CloudUpload, Link2, LockKeyhole, RefreshCw, ShieldCheck, Unplug, KeyRound, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -116,7 +116,7 @@ export const ExternalCloudStorageCard = () => {
       toast({ title: "File too large", description: "This version supports files up to 25 MB.", variant: "destructive" });
       return;
     }
-    if (passphrase.length < 12) {
+    if (!validateEncryptionSecret(passphrase)) {
       toast({ title: "Encryption passphrase required", description: "Use at least 12 characters. It is not saved.", variant: "destructive" });
       return;
     }
@@ -202,7 +202,7 @@ export const ExternalCloudStorageCard = () => {
           </div>
         )}
         <div className="space-y-2">
-          <Label htmlFor="external-storage-passphrase">File encryption passphrase</Label>
+          <Label htmlFor="external-storage-passphrase">Your encryption key / passphrase (BYOK)</Label>
           <Input
             id="external-storage-passphrase"
             type="password"
@@ -211,10 +211,10 @@ export const ExternalCloudStorageCard = () => {
             maxLength={1024}
             value={passphrase}
             onChange={(event) => setPassphrase(event.target.value)}
-            placeholder="At least 12 characters — never saved"
+            placeholder="Paste your hfkey1: key or enter a 12+ character passphrase"
             disabled={busy}
           />
-          <p className="text-xs text-muted-foreground">Use the same passphrase to restore. If you lose it, encrypted files cannot be recovered. This passphrase is not sent to Google, Microsoft, Dropbox or HabitFlow.</p>
+          <p className="text-xs text-muted-foreground">Use the exact same key on web and Android to restore. Your secret is held in this screen only. If lost, encrypted files cannot be recovered.</p>\n          <div className="flex flex-wrap gap-2">\n            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { const key = generateOwnerKey(); setPassphrase(key); toast({ title: "New owner key generated", description: "Download the recovery file and store it offline before encrypting anything." }); }}>\n              <KeyRound className="h-4 w-4 mr-1" />Generate 256-bit owner key\n            </Button>\n            {isOwnerKey(passphrase) && <Button type="button" size="sm" variant="outline" onClick={() => downloadOwnerKeyRecoveryFile(passphrase)}>\n              <Download className="h-4 w-4 mr-1" />Download recovery key\n            </Button>}\n          </div>\n          {isOwnerKey(passphrase) && <p className="text-xs text-amber-700">Recovery file contains the key in plaintext. Keep it offline; never upload it beside encrypted backups.</p>}
         </div>
         {connectedProvider && (
           <>
@@ -224,7 +224,7 @@ export const ExternalCloudStorageCard = () => {
               className="hidden"
               onChange={(event) => void uploadSelectedFile(event.target.files?.[0])}
             />
-            <Button onClick={() => fileRef.current?.click()} disabled={busy || passphrase.length < 12}>
+            <Button onClick={() => fileRef.current?.click()} disabled={busy || !validateEncryptionSecret(passphrase)}>
               <CloudUpload className="h-4 w-4 mr-2" />Encrypt &amp; Upload File
             </Button>
             <div className="space-y-2">
@@ -238,7 +238,7 @@ export const ExternalCloudStorageCard = () => {
                     <div className="text-xs font-medium truncate">{object.name}</div>
                     <div className="text-xs text-muted-foreground">{object.size ? `${(object.size / 1024).toFixed(1)} KB` : "Encrypted file"}</div>
                   </div>
-                  <Button size="sm" variant="outline" disabled={busy || passphrase.length < 12} onClick={() => void restoreObject(object)}>
+                  <Button size="sm" variant="outline" disabled={busy || !validateEncryptionSecret(passphrase)} onClick={() => void restoreObject(object)}>
                     <CloudDownload className="h-4 w-4 mr-1" />Restore
                   </Button>
                 </div>
