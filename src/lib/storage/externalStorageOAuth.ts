@@ -121,7 +121,7 @@ export const beginExternalProviderOAuth = async (provider: ExternalStorageProvid
   window.location.assign(url.toString());
 };
 
-export const completeExternalProviderOAuth = async (): Promise<ExternalStorageProviderId | null> => {
+const completeExternalProviderOAuthOnce = async (): Promise<ExternalStorageProviderId | null> => {
   const url = new URL(window.location.href);
   const code = url.searchParams.get("code");
   const returnedState = url.searchParams.get("state");
@@ -150,7 +150,6 @@ export const completeExternalProviderOAuth = async (): Promise<ExternalStoragePr
         code,
         codeVerifier: pending.verifier,
         redirectUri: pending.redirectUri,
-        clientId: config.clientId,
       }),
       credentials: "same-origin",
       referrerPolicy: "no-referrer",
@@ -183,6 +182,14 @@ export const completeExternalProviderOAuth = async (): Promise<ExternalStoragePr
     ? Math.max(60, Math.min(tokenData.expires_in, 86_400)) : 3600;
   tokenCache.set(pending.provider, { accessToken: tokenData.access_token, expiresAt: Date.now() + expiresIn * 1000 });
   return pending.provider;
+};
+
+let callbackCompletion: Promise<ExternalStorageProviderId | null> | null = null;
+export const completeExternalProviderOAuth = (): Promise<ExternalStorageProviderId | null> => {
+  // React StrictMode mounts effects twice in development. Share one callback
+  // exchange so the one-time authorization code is never redeemed twice.
+  if (!callbackCompletion) callbackCompletion = completeExternalProviderOAuthOnce();
+  return callbackCompletion;
 };
 
 export const getExternalProviderAccessToken = async (provider: ExternalStorageProviderId): Promise<string> => {

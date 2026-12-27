@@ -59,7 +59,8 @@ describe("external provider OAuth", () => {
     }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(completeExternalProviderOAuth()).resolves.toBe("dropbox");
+    await expect(Promise.all([completeExternalProviderOAuth(), completeExternalProviderOAuth()]))
+      .resolves.toEqual(["dropbox", "dropbox"]);
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(storage.has("habitflow:external-storage:oauth-pending:v1")).toBe(false);
     await expect(getExternalProviderAccessToken("dropbox")).resolves.toBe("synthetic-access-token-value-123456");
