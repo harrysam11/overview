@@ -23,7 +23,7 @@ The passphrase is supplied at call time and is never persisted by this module. T
 
 App-folder boundaries:
 - Google Drive: a user-visible `HabitFlow Backups` folder created and accessed using the non-sensitive `drive.file` scope. The adapter tags its folder with app-private metadata and only lists its opaque backup objects.
-- OneDrive: `special/approot` (delegated scope `Files.ReadWrite.AppFolder`).
+- OneDrive: `special/approot` using delegated `Files.ReadWrite.AppFolder`, currently limited to personal Microsoft accounts. OneDrive for Business/work-school accounts need a separate least-privilege permission review.
 - Dropbox: app-folder root (configure the Dropbox app as App Folder).
 
 Uploads use create/add semantics and opaque object names. The adapter does not implement OAuth, token refresh, background sync, disconnect cleanup, or automatic deletion. The explicit `delete` method is only for a separately confirmed user deletion action. Provider APIs and OAuth scopes must be validated against current provider documentation and test accounts before enabling in the UI.
