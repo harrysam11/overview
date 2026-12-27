@@ -123,7 +123,7 @@ export const ExternalCloudStorageCard = () => {
 
   const uploadSelectedFile = async (file?: File) => {
     if (!file || !connectedProvider) return;
-    if (file.size > 25 * 1024 * 1024) {
+    if (file.size > 15 * 1024 * 1024) {
       toast({ title: "File too large", description: "This version supports files up to 25 MB.", variant: "destructive" });
       return;
     }
@@ -170,7 +170,7 @@ export const ExternalCloudStorageCard = () => {
     try {
       const backup = await exportLocalData();
       const file = new File([JSON.stringify(backup)], FULL_VAULT_BACKUP_NAME, { type: "application/json" });
-      if (file.size > 25 * 1024 * 1024) throw new Error("Full vault backup exceeds the 25 MB encrypted-file limit.");
+      if (file.size > 15 * 1024 * 1024) throw new Error("Full vault backup exceeds the 15 MB backup-import limit.");
       const encrypted = await encryptExternalFile(file, passphrase, OWNER_SCOPE);
       const target = await localDirectory.getFileHandle(createOpaqueExternalObjectName(), { create: true });
       const writable = await target.createWritable();
@@ -231,8 +231,8 @@ export const ExternalCloudStorageCard = () => {
     try {
       const backup = await exportLocalData();
       const file = new File([JSON.stringify(backup)], FULL_VAULT_BACKUP_NAME, { type: "application/json" });
-      if (file.size > 25 * 1024 * 1024) {
-        throw new Error("Your full vault backup exceeds 25 MB. Export a local backup and reduce large attachments before using this provider.");
+      if (file.size > 15 * 1024 * 1024) {
+        throw new Error("Your full vault backup exceeds 15 MB. Export a local backup and reduce large attachments before using this provider.");
       }
       const encrypted = await encryptExternalFile(file, passphrase, OWNER_SCOPE);
       const uploaded = await createProvider(connectedProvider).upload(createOpaqueExternalObjectName(), encrypted);

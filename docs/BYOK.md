@@ -28,3 +28,10 @@ A lost owner key cannot be reconstructed by HabitFlow or the cloud provider. Ver
 The External Cloud Storage panel includes Backup Full Vault. It exports the current validated local vault (including supported attachments), encrypts it on-device with the entered owner key/passphrase, and uploads a new opaque encrypted object. It does not overwrite prior cloud objects. Restoring a recognized full-vault backup validates its schema and merges it into the current vault; it does not use the destructive replace/import path and does not delete the remote object. The external encrypted-file limit remains 25 MiB. Keep the same owner key/passphrase for restore.
 
 The production Content Security Policy permits HTTPS connections for the explicitly selected OpenAI-compatible BYOK endpoint, plus localhost Ollama on port 11434. The app sends the AI prompt/context directly to the selected endpoint; no server proxy is used.
+
+ 
+## Local folder and offline workflow
+
+On browsers implementing the File System Access API, choose a local folder and save encrypted full-vault backup files there. The app writes opaque .hfe files only; the folder is not scanned and no plaintext export is written. The browser's folder grant is held only for the current page session, and a user must explicitly choose the folder and trigger each backup. To restore, select the encrypted file from that folder. Android users can use the SAF companion's persisted folder permission instead.
+
+The full-vault import validator has a 15 MiB JSON limit; individual encrypted external files support up to 25 MiB. Full-vault backups larger than the import limit are rejected rather than partially uploaded.
