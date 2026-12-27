@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { checkOllamaStatus, promptLocalOllama, getAiSettings, updateAiSettings, type OllamaStatus } from "@/lib/ai/ollamaClient";
 import { generateHeuristicResponse } from "@/lib/ai/localHeuristicEngine";
+import { promptByokRemote } from "@/lib/ai/byokRemoteClient";
 import type { LocalHabit } from "@/lib/local/schema";
 
 interface OllamaHabitCoachProps {
@@ -36,14 +37,17 @@ export const OllamaHabitCoach = ({ habits = [], className = "" }: OllamaHabitCoa
   const [response, setResponse] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [usedEngine, setUsedEngine] = useState<"ollama" | "heuristic">("heuristic");
+  const [usedEngine, setUsedEngine] = useState<"ollama" | "heuristic" | "byok">("heuristic");
 
   // Settings modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [endpointInput, setEndpointInput] = useState("http://127.0.0.1:11434");
   const [modelInput, setModelInput] = useState("llama3");
   const [systemPromptInput, setSystemPromptInput] = useState("");
-  const [preferredEngine, setPreferredEngine] = useState<"auto" | "ollama" | "heuristic">("auto");
+  const [preferredEngine, setPreferredEngine] = useState<"auto" | "ollama" | "heuristic" | "byok">("auto");
+  const [remoteEndpoint, setRemoteEndpoint] = useState("https://api.openai.com/v1");
+  const [remoteModel, setRemoteModel] = useState("gpt-4o-mini");
+  const [remoteApiKey, setRemoteApiKey] = useState("");
 
   const refreshStatus = async () => {
     setChecking(true);
@@ -107,6 +111,18 @@ export const OllamaHabitCoach = ({ habits = [], className = "" }: OllamaHabitCoa
     setGenerating(true);
     setError(null);
     setResponse(null);
+
+    if (preferredEngine === "byok") {
+      try {
+        const context = `${getHabitContext()}\n\nFollow this coach persona: ${systemPromptInput}`;
+        const result = await promptByokRemote(textToSend, context, { endpoint: remoteEndpoint, model: remoteModel, apiKey: remoteApiKey });
+        setResponse(result);
+        setUsedEngine("byok");
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Remote AI request failed.");
+      } finally { setGenerating(false); }
+      return;
+    }
 
     const shouldTryOllama = preferredEngine === "ollama" || (preferredEngine === "auto" && status.online);
 
@@ -193,13 +209,13 @@ export const OllamaHabitCoach = ({ habits = [], className = "" }: OllamaHabitCoa
                     AI Engine Preferences
                   </DialogTitle>
                   <DialogDescription>
-                    Configure self-hosted AI models. Everything runs offline on your machine.
+                    Use local Ollama/offline AI, or optionally connect an OpenAI-compatible API with your own key. Remote prompts leave this device.
                   </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4 py-2">
                   <div className="space-y-1">
                     <Label className="text-xs">Execution Mode</Label>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       <Button
                         type="button"
                         variant={preferredEngine === "auto" ? "default" : "outline"}
@@ -217,6 +233,15 @@ export const OllamaHabitCoach = ({ habits = [], className = "" }: OllamaHabitCoa
                         onClick={() => setPreferredEngine("ollama")}
                       >
                         Ollama LLM Only
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={preferredEngine === "byok" ? "default" : "outline"}
+                        size="sm"
+                        className="text-[11px] h-7"
+                        onClick={() => setPreferredEngine("byok")}
+                      >
+                        BYOK API
                       </Button>
                       <Button
                         type="button"
@@ -265,6 +290,23 @@ export const OllamaHabitCoach = ({ habits = [], className = "" }: OllamaHabitCoa
                         ))}
                       </div>
                     )}
+                  </div>
+                  <div className="space-y-2 rounded-md border p-3">
+                    <div className="text-xs font-medium">Your API provider (BYOK)</div>
+                    <div className="space-y-1">
+                      <Label htmlFor="byok-ai-endpoint" className="text-xs">OpenAI-compatible API base URL</Label>
+                      <Input id="byok-ai-endpoint" value={remoteEndpoint} onChange={(e) => setRemoteEndpoint(e.target.value)} placeholder="https://api.openai.com/v1" className="text-xs h-8" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="byok-ai-model" className="text-xs">Model</Label>
+                      <Input id="byok-ai-model" value={remoteModel} onChange={(e) => setRemoteModel(e.target.value)} placeholder="gpt-4o-mini" className="text-xs h-8" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="byok-ai-key" className="text-xs">API key (session only)</Label>
+                      <Input id="byok-ai-key" type="password" autoComplete="off" value={remoteApiKey} onChange={(e) => setRemoteApiKey(e.target.value)} placeholder="Paste your provider key" className="text-xs h-8" />
+                      <p className="text-[11px] text-muted-foreground">Held in page memory only; never saved to the vault, localStorage, or sent to HabitFlow servers. Re-enter after reload. Your prompt and habit context go directly to the provider you choose.</p>
+                    </div>
+                    <Button type="button" size="sm" variant="outline" onClick={() => setRemoteApiKey("")}>Clear API key from this session</Button>
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="system-prompt" className="text-xs">Coach Persona / System Prompt</Label>
@@ -373,7 +415,7 @@ export const OllamaHabitCoach = ({ habits = [], className = "" }: OllamaHabitCoa
               <div className="flex items-center justify-between text-muted-foreground pb-1 border-b text-[11px]">
                 <span className="font-semibold text-foreground flex items-center gap-1">
                   <Sparkles className="h-3 w-3 text-indigo-500" />
-                  Coach Insights ({usedEngine === "ollama" ? `Ollama ${status.activeModel}` : "Built-in Local Engine"})
+                  Coach Insights ({usedEngine === "ollama" ? `Ollama ${status.activeModel}` : usedEngine === "byok" ? "Your BYOK API" : "Built-in Local Engine"})
                 </span>
                 <Button
                   variant="ghost"
