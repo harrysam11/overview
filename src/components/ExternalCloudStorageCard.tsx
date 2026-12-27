@@ -27,8 +27,10 @@ import {
   decryptExternalFile,
   encryptExternalFile,
 } from "@/lib/storage/encryptedExternalFile";
+import { exportLocalData, mergeLocalData, parseBackup } from "@/lib/local/backup";
 
 const OWNER_SCOPE = "habitflow-personal-vault";
+const FULL_VAULT_BACKUP_NAME = "habitflow-full-vault-backup.json";
 const PROVIDERS: { id: ExternalStorageProviderId; label: string; note: string }[] = [
   { id: "google-drive", label: "Google Drive", note: "drive.file access to HabitFlow's backup folder" },
   { id: "onedrive", label: "OneDrive", note: "App Folder access for personal Microsoft accounts" },
@@ -136,6 +138,32 @@ export const ExternalCloudStorageCard = () => {
     }
   };
 
+  const uploadFullVaultBackup = async () => {
+    if (!connectedProvider) return;
+    if (!validateEncryptionSecret(passphrase)) {
+      toast({ title: "Encryption key required", description: "Enter your owner key or a 12+ character passphrase.", variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const backup = await exportLocalData();
+      const file = new File([JSON.stringify(backup)], FULL_VAULT_BACKUP_NAME, { type: "application/json" });
+      if (file.size > 25 * 1024 * 1024) {
+        throw new Error("Your full vault backup exceeds 25 MB. Export a local backup and reduce large attachments before using this provider.");
+      }
+      const encrypted = await encryptExternalFile(file, passphrase, OWNER_SCOPE);
+      const uploaded = await createProvider(connectedProvider).upload(createOpaqueExternalObjectName(), encrypted);
+      setObjects((current) => [uploaded, ...current]);
+      setStatus("Full vault encrypted and uploaded. Existing remote backups and local records were not changed.");
+      toast({ title: "Full vault backup uploaded", description: "All HabitFlow records were encrypted on this device before upload." });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Full vault backup failed.");
+      toast({ title: "Backup failed", description: error instanceof Error ? error.message : "Your local vault was not changed.", variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const restoreObject = async (object: RemoteEncryptedObject) => {
     if (!connectedProvider) return;
     if (passphrase.length < 12) {
@@ -146,6 +174,14 @@ export const ExternalCloudStorageCard = () => {
     try {
       const envelope = await createProvider(connectedProvider).download(object);
       const restored = await decryptExternalFile(envelope, passphrase, OWNER_SCOPE);
+      if (restored.name === FULL_VAULT_BACKUP_NAME) {
+        const parsed = parseBackup(await restored.blob.text());
+        if (!parsed.ok) throw new Error("Full vault backup validation failed: " + parsed.error);
+        await mergeLocalData(parsed.backup);
+        setStatus("Full vault restored and safely merged. Existing records were preserved; no remote backup was deleted.");
+        toast({ title: "Full vault restored", description: "Records were merged with your current vault. Nothing was replaced or deleted." });
+        return;
+      }
       const url = URL.createObjectURL(restored.blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -233,9 +269,15 @@ export const ExternalCloudStorageCard = () => {
               className="hidden"
               onChange={(event) => void uploadSelectedFile(event.target.files?.[0])}
             />
-            <Button onClick={() => fileRef.current?.click()} disabled={busy || !validateEncryptionSecret(passphrase)}>
-              <CloudUpload className="h-4 w-4 mr-2" />Encrypt &amp; Upload File
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => fileRef.current?.click()} disabled={busy || !validateEncryptionSecret(passphrase)}>
+                <CloudUpload className="h-4 w-4 mr-2" />Encrypt &amp; Upload File
+              </Button>
+              <Button onClick={() => void uploadFullVaultBackup()} disabled={busy || !validateEncryptionSecret(passphrase)} variant="secondary">
+                <ShieldCheck className="h-4 w-4 mr-2" />Backup Full Vault
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Full-vault backups include your HabitFlow records and attachments. Restore validates the backup and merges records; it never replaces the current vault.</p>
             <div className="space-y-2">
               <div className="font-medium text-sm">Encrypted backups ({objects.length})</div>
               {objects.length === 0 ? (

@@ -21,3 +21,10 @@ The web Local Data panel can generate an owner key and download a recovery text 
 ## Recovery and loss
 
 A lost owner key cannot be reconstructed by HabitFlow or the cloud provider. Verify the recovery file before encrypting important data. Do not rotate keys by replacing the old key in place: rotation requires decrypting and re-encrypting each object, verifying the new copies, and retaining the originals until verification succeeds.
+
+
+## Full-vault backup through external drives
+
+The External Cloud Storage panel includes Backup Full Vault. It exports the current validated local vault (including supported attachments), encrypts it on-device with the entered owner key/passphrase, and uploads a new opaque encrypted object. It does not overwrite prior cloud objects. Restoring a recognized full-vault backup validates its schema and merges it into the current vault; it does not use the destructive replace/import path and does not delete the remote object. The external encrypted-file limit remains 25 MiB. Keep the same owner key/passphrase for restore.
+
+The production Content Security Policy permits HTTPS connections for the explicitly selected OpenAI-compatible BYOK endpoint, plus localhost Ollama on port 11434. The app sends the AI prompt/context directly to the selected endpoint; no server proxy is used.
