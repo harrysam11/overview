@@ -1,37 +1,45 @@
 # BYOK owner encryption
 
-## Owner-controlled key format
+## Owner-controlled encryption key
 
 The web and Android file-encryption workflows accept either:
-- An existing 12–1,024 character passphrase (backward compatible), or
-- A generated owner key in the portable `hfkey1:` format.
+- A generated portable `hfkey1:` owner key containing 256 bits from the platform cryptographic random-number generator, or
+- An existing 12–1,024 character passphrase for backward compatibility.
 
-The owner key contains 256 bits from the platform cryptographic random-number generator. Its canonical ASCII representation is supplied as the encryption secret to the existing PBKDF2-HMAC-SHA-256 (310,000 rounds) and AES-256-GCM envelope. Android and web therefore use the same exact secret and existing envelope format; no ciphertext migration is needed for existing passphrase-encrypted files.
+The key string is used as input to the existing PBKDF2-HMAC-SHA-256 (310,000 rounds) and AES-256-GCM envelope. Web and Android use the same secret and envelope format. No existing encrypted file is migrated or rewritten.
 
-The web Local Data panel can generate an owner key and download a recovery text file. The recovery file is plaintext by design: store it offline, preferably in more than one physically secure location. Never upload it to the same cloud account as encrypted backups. Anyone who obtains it can decrypt the corresponding files. HabitFlow does not transmit or persist this key.
+The Local Data page can generate an owner key and download a recovery text file. The recovery file is plaintext by design: store it offline, preferably in more than one physically secure location. Never upload it to the same cloud account as encrypted backups. Anyone who obtains it can decrypt corresponding backups. HabitFlow does not transmit or persist this key. If the key is lost, HabitFlow cannot recover it.
 
-## Important current limits
+## What this key protects
 
-- This first BYOK increment covers the encryption secret for per-file cloud backups and the Android SAF companion. Enter the same owner key in both.
-- The cloud vault snapshot still uses its existing passphrase interface. A coordinated vault-key migration and recovery workflow is not yet implemented; do not assume this file key automatically decrypts an older cloud-vault snapshot.
-- Provider OAuth client IDs are public application identifiers, not encryption keys. They remain configured through the documented build environment in this increment; per-owner OAuth app registration/configuration UI is still outstanding. Google confidential client secrets must remain server-side and must never be placed in browser settings.
-- The AI Habit Coach supports an optional OpenAI-compatible BYOK endpoint. The API key stays in page memory only and must be re-entered after reload; endpoint/model are session-only. The prompt and habit names/context are sent directly to the endpoint you choose. HabitFlow does not proxy, persist, or log the key. Use HTTPS for remote endpoints; HTTP is allowed only for localhost. The local heuristic and Ollama paths remain available without a remote API.
-- Existing passphrase-encrypted files remain readable. No existing data or remote backup is rewritten.
+The owner key is accepted by:
+- Encrypted per-file backup to supported external cloud providers.
+- Full-vault snapshot backup to supported external cloud providers.
+- Encrypted full-vault backup to a user-selected local browser folder (where the File System Access API is supported).
+- The standalone Android SAF folder encrypt/restore companion.
 
-## Recovery and loss
+Full-vault restore validates the backup schema and merges records into the currently unlocked local vault. It does not invoke destructive replacement. Per-file restore downloads the decrypted file; it does not silently overwrite a destination file.
 
-A lost owner key cannot be reconstructed by HabitFlow or the cloud provider. Verify the recovery file before encrypting important data. Do not rotate keys by replacing the old key in place: rotation requires decrypting and re-encrypting each object, verifying the new copies, and retaining the originals until verification succeeds.
+The local IndexedDB vault has its own existing passphrase/unlock lifecycle. The external-backup BYOK key is not automatically the local-vault unlock key. The separate encrypted Supabase vault sync also retains its own cloud-sync passphrase. A unified key migration across these separate encryption domains is not implemented; do not assume one key unlocks every existing store.
 
+## External provider setup is optional
 
-## Full-vault backup through external drives
+Google Drive, OneDrive and Dropbox app registrations are optional. The local vault, offline app shell, local encrypted exports and local-folder backups do not require provider client IDs. Without an app registration, the cloud provider cannot be connected and the UI should report it as unconfigured rather than simulate a connection.
 
-The External Cloud Storage panel includes Backup Full Vault. It exports the current validated local vault (including supported attachments), encrypts it on-device with the entered owner key/passphrase, and uploads a new opaque encrypted object. It does not overwrite prior cloud objects. Restoring a recognized full-vault backup validates its schema and merges it into the current vault; it does not use the destructive replace/import path and does not delete the remote object. The external encrypted-file limit remains 25 MiB. Keep the same owner key/passphrase for restore.
+OneDrive and Dropbox public app IDs can be entered in the External Cloud Storage panel and are saved in this browser's localStorage. They are public identifiers, not secrets. Google requires a matching browser client ID and server-side client ID plus confidential secret in the deployment environment. The Google secret must never be placed in browser settings, source code, chat, or a `VITE_` variable.
 
-The production Content Security Policy permits HTTPS connections for the explicitly selected OpenAI-compatible BYOK endpoint, plus localhost Ollama on port 11434. The app sends the AI prompt/context directly to the selected endpoint; no server proxy is used.
+## AI provider BYOK
 
- 
-## Local folder and offline workflow
+The AI Habit Coach supports an optional OpenAI-compatible endpoint, model and owner-supplied API key. The API key is held in page memory only and must be re-entered after reload. The prompt and habit context are sent directly to the endpoint selected by the owner; HabitFlow does not proxy or persist the key. Use HTTPS for remote endpoints; localhost Ollama is supported for local use. Do not send sensitive journal or finance information to a provider unless you trust its privacy policy.
 
-On browsers implementing the File System Access API, choose a local folder and save encrypted full-vault backup files there. The app writes opaque .hfe files only; the folder is not scanned and no plaintext export is written. The browser's folder grant is held only for the current page session, and a user must explicitly choose the folder and trigger each backup. To restore, select the encrypted file from that folder. Android users can use the SAF companion's persisted folder permission instead.
+## Backup limits and key rotation
 
-The full-vault import validator has a 15 MiB JSON limit; individual encrypted external files support up to 25 MiB. Full-vault backups larger than the import limit are rejected rather than partially uploaded.
+- Full-vault snapshot import is limited to 15 MiB by the current backup validator.
+- Individual encrypted external files are limited to 25 MiB and buffered in memory. Do not raise the limit without a reviewed streaming/chunked format.
+- Browser folder grants are session-scoped in this implementation; reselect the folder after a reload.
+- External cloud backups are user-initiated; they are not continuous background folder sync.
+- No automatic key rotation exists. Rotation requires decrypting and re-encrypting each object, verifying new copies, and retaining originals until verification succeeds.
+
+## Security boundary
+
+AES-GCM authenticates encrypted contents, and opaque names hide original filenames from provider listings. Providers can still observe account identity, app identity, IP address, access times and ciphertext sizes. This is not a guarantee of zero metadata leakage or an independent security certification.
