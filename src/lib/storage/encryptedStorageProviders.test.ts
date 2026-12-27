@@ -7,11 +7,12 @@ import {
 import { encryptExternalFile, createOpaqueExternalObjectName } from "./encryptedExternalFile";
 
 const accessToken = async () => "synthetic-access-token";
-const envelope = async () => encryptExternalFile(
-  new File(["private bytes"], "secret-name.txt", { type: "text/plain" }),
-  "synthetic-provider-test-passphrase",
-  "test-owner",
-);
+const makeFile = () => {
+  const blob = new Blob(["private bytes"], { type: "text/plain" }) as File;
+  Object.defineProperty(blob, "name", { value: "secret-name.txt" });
+  return blob;
+};
+const envelope = async () => encryptExternalFile(makeFile(), "synthetic-provider-test-passphrase", "test-owner");
 afterEach(() => vi.unstubAllGlobals());
 
 describe("external provider adapters", () => {
@@ -39,18 +40,15 @@ describe("external provider adapters", () => {
     expect(body).not.toContain("private bytes");
     expect(JSON.stringify(init.headers)).not.toContain("synthetic-provider-test-passphrase");
   });
-
   it("rejects non-encrypted payloads before making a request", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const provider = createDropboxProvider(accessToken);
     await expect(provider.upload(createOpaqueExternalObjectName(), {
-      name: "plain.txt",
-      contents: "plain text",
+      name: "plain.txt", contents: "plain text",
     } as any)).rejects.toThrow("Only a valid encrypted HabitFlow file envelope can be uploaded.");
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
   it("rejects unsafe remote object names before making a request", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -58,7 +56,6 @@ describe("external provider adapters", () => {
     await expect(provider.upload("../secret-name.txt", await envelope())).rejects.toThrow("Invalid encrypted backup object name.");
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
   it("does not expose provider response bodies in HTTP errors", async () => {
     const fetchMock = vi.fn(async () => new Response("private provider error detail", { status: 403 }));
     vi.stubGlobal("fetch", fetchMock);
