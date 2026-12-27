@@ -140,7 +140,7 @@ export const ExternalCloudStorageCard = () => {
 
   const uploadSelectedFile = async (file?: File) => {
     if (!file || !connectedProvider) return;
-    if (file.size > 15 * 1024 * 1024) {
+    if (file.size > 25 * 1024 * 1024) {
       toast({ title: "File too large", description: "This version supports files up to 25 MB.", variant: "destructive" });
       return;
     }
