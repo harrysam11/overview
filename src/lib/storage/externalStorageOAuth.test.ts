@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   beginExternalProviderOAuth,
   completeExternalProviderOAuth,
-  getExternalProviderAccessToken,\n  getExternalProviderClientId,\n  setExternalProviderClientId,
+  getExternalProviderAccessToken,
+  getExternalProviderClientId,
+  setExternalProviderClientId,
 } from "./externalStorageOAuth";
 
 const origin = "https://overview-silk.vercel.app";
