@@ -21,7 +21,7 @@ The passphrase is supplied at call time and is never persisted by this module. T
 
 `src/lib/storage/encryptedStorageProviders.ts` contains upload/list/download/explicit-delete adapters for Google Drive, OneDrive, and Dropbox. They accept only validated encrypted envelopes and opaque object names. The OAuth layer supplies access tokens held in module memory; no token is written to localStorage, IndexedDB, the database, URLs, logs, or analytics.
 
-The Local Data page includes a manual per-file upload and restore panel. Upload creates an encrypted copy in the provider app folder. Restore decrypts and downloads the file to the device; it does not overwrite a local vault record. No provider delete action is exposed in the UI.
+The Local Data page includes manual per-file upload/restore and full-vault snapshot backup/restore. File restore decrypts and downloads to the device. Full-vault restore validates the backup and merges records into the current vault; it does not call the destructive replace path. A full-vault backup is uploaded as a new opaque encrypted object and does not overwrite earlier backups. No provider delete action is exposed in the UI. Full-vault import is limited to 15 MiB by the backup validator; individual external files are limited to 25 MiB.
 
 App-folder boundaries:
 - Google Drive: a user-visible `HabitFlow Backups` folder created and accessed using the narrow `drive.file` scope.
@@ -36,7 +36,7 @@ A native Android app exists under `android/`. It uses Android's Storage Access F
 
 The Android implementation uses the same PBKDF2/AES-GCM envelope and owner scope as the web module. The passphrase is entered for each operation and is not persisted. It currently does not use Android Keystore because it does not cache encryption keys or provider tokens. A future OAuth/token cache must use Keystore-backed encryption.
 
-The companion is not yet bridged to the PWA, does not provide cloud OAuth, and does not run background WorkManager sync. It is a standalone local-folder encrypt/restore tool at this stage.
+The companion is not yet bridged to the PWA, does not provide cloud OAuth, and does not run background WorkManager sync. It remains a standalone local-folder encrypt/restore tool.
 
 ## Release gates
 

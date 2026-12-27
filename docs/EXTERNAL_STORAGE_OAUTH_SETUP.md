@@ -1,6 +1,6 @@
 # External cloud storage connection setup
 
-The external storage panel on `/data` performs manual file backup and restore. It does not automatically sync the complete LifeOS vault. File bytes, filename, MIME type and size metadata are encrypted locally before upload. Provider APIs receive ciphertext under a random opaque filename.
+The external storage panel on `/data` performs manual encrypted file backup/restore and manual full-vault snapshot backup/restore. Full-vault restore validates and merges records; it does not automatically sync the complete LifeOS vault. File bytes, filename, MIME type and size metadata are encrypted locally before upload. Provider APIs receive ciphertext under a random opaque filename.
 
 ## Environment configuration
 
