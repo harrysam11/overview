@@ -188,7 +188,14 @@ let callbackCompletion: Promise<ExternalStorageProviderId | null> | null = null;
 export const completeExternalProviderOAuth = (): Promise<ExternalStorageProviderId | null> => {
   // React StrictMode mounts effects twice in development. Share one callback
   // exchange so the one-time authorization code is never redeemed twice.
-  if (!callbackCompletion) callbackCompletion = completeExternalProviderOAuthOnce();
+  if (!callbackCompletion) {
+    const pending = completeExternalProviderOAuthOnce();
+    callbackCompletion = pending;
+    void pending.then(
+      () => { if (callbackCompletion === pending) callbackCompletion = null; },
+      () => { if (callbackCompletion === pending) callbackCompletion = null; },
+    );
+  }
   return callbackCompletion;
 };
 
