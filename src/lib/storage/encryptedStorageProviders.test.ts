@@ -54,12 +54,15 @@ describe("external provider adapters", () => {
     const secondName = createOpaqueExternalObjectName();
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const target = String(url);
-      if (label === "Google Drive" && target.includes("files?spaces=drive") && !target.includes("pageToken=")) {
-        if (target.includes("pageSize=1")) return new Response(JSON.stringify({ files: [{ id: "folder-id", name: "HabitFlow Backups" }] }), { status: 200 });
+      if (label === "Google Drive" && target.includes("www.googleapis.com/drive/v3/files")) {
+        const parsed = new URL(target);
+        if (parsed.searchParams.get("pageSize") === "1") {
+          return new Response(JSON.stringify({ files: [{ id: "folder-id", name: "HabitFlow Backups" }] }), { status: 200 });
+        }
+        if (parsed.searchParams.get("pageToken") === "page-2") {
+          return new Response(JSON.stringify({ files: [{ id: "second", name: secondName }] }), { status: 200 });
+        }
         return new Response(JSON.stringify({ files: [{ id: "first", name: firstName }], nextPageToken: "page-2" }), { status: 200 });
-      }
-      if (label === "Google Drive" && target.includes("pageToken=page-2")) {
-        return new Response(JSON.stringify({ files: [{ id: "second", name: secondName }] }), { status: 200 });
       }
       if (label === "OneDrive" && target.endsWith("/children?$select=id,name,size,createdDateTime")) {
         return new Response(JSON.stringify({ value: [{ id: "first", name: firstName }], "@odata.nextLink": "https://graph.microsoft.com/v1.0/next-page" }), { status: 200 });
