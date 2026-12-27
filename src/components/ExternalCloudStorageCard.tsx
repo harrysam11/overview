@@ -214,7 +214,16 @@ export const ExternalCloudStorageCard = () => {
             placeholder="Paste your hfkey1: key or enter a 12+ character passphrase"
             disabled={busy}
           />
-          <p className="text-xs text-muted-foreground">Use the exact same key on web and Android to restore. Your secret is held in this screen only. If lost, encrypted files cannot be recovered.</p>\n          <div className="flex flex-wrap gap-2">\n            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { const key = generateOwnerKey(); setPassphrase(key); toast({ title: "New owner key generated", description: "Download the recovery file and store it offline before encrypting anything." }); }}>\n              <KeyRound className="h-4 w-4 mr-1" />Generate 256-bit owner key\n            </Button>\n            {isOwnerKey(passphrase) && <Button type="button" size="sm" variant="outline" onClick={() => downloadOwnerKeyRecoveryFile(passphrase)}>\n              <Download className="h-4 w-4 mr-1" />Download recovery key\n            </Button>}\n          </div>\n          {isOwnerKey(passphrase) && <p className="text-xs text-amber-700">Recovery file contains the key in plaintext. Keep it offline; never upload it beside encrypted backups.</p>}
+          <p className="text-xs text-muted-foreground">Use the exact same key on web and Android to restore. Your secret is held in this screen only. If lost, encrypted files cannot be recovered.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { const key = generateOwnerKey(); setPassphrase(key); toast({ title: "New owner key generated", description: "Download the recovery file and store it offline before encrypting anything." }); }}>
+              <KeyRound className="h-4 w-4 mr-1" />Generate 256-bit owner key
+            </Button>
+            {isOwnerKey(passphrase) && <Button type="button" size="sm" variant="outline" onClick={() => downloadOwnerKeyRecoveryFile(passphrase)}>
+              <Download className="h-4 w-4 mr-1" />Download recovery key
+            </Button>}
+          </div>
+          {isOwnerKey(passphrase) && <p className="text-xs text-amber-700">Recovery file contains the key in plaintext. Keep it offline; never upload it beside encrypted backups.</p>}
         </div>
         {connectedProvider && (
           <>
