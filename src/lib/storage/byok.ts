@@ -24,7 +24,9 @@ export const isOwnerKey = (value: string): boolean => {
 };
 
 export const validateEncryptionSecret = (value: string): boolean =>
-  isOwnerKey(value) || (value.length >= 12 && value.length <= 1024);
+  value.startsWith(PREFIX)
+    ? isOwnerKey(value)
+    : value.length >= 12 && value.length <= 1024;
 
 /** Creates a user-controlled recovery download. The file is intentionally plaintext; store it offline. */
 export const downloadOwnerKeyRecoveryFile = (key: string): void => {
