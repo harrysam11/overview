@@ -20,6 +20,36 @@ const TOKEN_TTL_SKEW_MS = 60_000;
 const MAX_PENDING_AGE_MS = 10 * 60_000;
 const tokenCache = new Map<ExternalStorageProviderId, AccessTokenRecord>();
 
+const CLIENT_ID_OVERRIDES_KEY = "habitflow:external-storage:public-client-ids:v1";
+const readClientIdOverrides = (): Partial<Record<ExternalStorageProviderId, string>> => {
+  try {
+    const raw = localStorage.getItem(CLIENT_ID_OVERRIDES_KEY);
+    if (!raw) return {};
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      onedrive: typeof value.onedrive === "string" && value.onedrive.length <= 512 ? value.onedrive.trim() : undefined,
+      dropbox: typeof value.dropbox === "string" && value.dropbox.length <= 512 ? value.dropbox.trim() : undefined,
+    };
+  } catch { return {}; }
+};
+export const getExternalProviderClientId = (provider: ExternalStorageProviderId): string => {
+  if (provider === "google-drive") return env("VITE_GOOGLE_DRIVE_CLIENT_ID");
+  const overrides = readClientIdOverrides();
+  const configured = provider === "onedrive" ? overrides.onedrive : overrides.dropbox;
+  return configured || (provider === "onedrive" ? env("VITE_ONEDRIVE_CLIENT_ID") : env("VITE_DROPBOX_APP_KEY"));
+};
+export const setExternalProviderClientId = (provider: ExternalStorageProviderId, value: string): void => {
+  if (provider === "google-drive") throw new Error("Google OAuth client ID and confidential secret must be configured together in the server environment.");
+  const normalized = value.trim();
+  if (normalized.length > 512) throw new Error("OAuth client ID is too long.");
+  const current = readClientIdOverrides();
+  if (provider === "onedrive") current.onedrive = normalized || undefined;
+  else current.dropbox = normalized || undefined;
+  try {
+    if (current.onedrive || current.dropbox) localStorage.setItem(CLIENT_ID_OVERRIDES_KEY, JSON.stringify(current));
+    else localStorage.removeItem(CLIENT_ID_OVERRIDES_KEY);
+  } catch { throw new Error("Could not save the public OAuth app ID in this browser."); }
+};
 const env = (key: string): string => {
   const value = import.meta.env[key] as string | undefined;
   return typeof value === "string" ? value.trim() : "";
@@ -36,13 +66,13 @@ const providerConfig = (provider: ExternalStorageProviderId): ProviderOAuthConfi
   if (provider === "onedrive") return {
     authorizationEndpoint: "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
     tokenEndpoint: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
-    clientId: env("VITE_ONEDRIVE_CLIENT_ID"),
+    clientId: getExternalProviderClientId("onedrive"),
     scope: "Files.ReadWrite.AppFolder",
   };
   return {
     authorizationEndpoint: "https://www.dropbox.com/oauth2/authorize",
     tokenEndpoint: "https://api.dropboxapi.com/oauth2/token",
-    clientId: env("VITE_DROPBOX_APP_KEY"),
+    clientId: getExternalProviderClientId("dropbox"),
     scope: "files.content.read files.content.write",
   };
 };
@@ -94,7 +124,7 @@ const clearOAuthQuery = () => {
 };
 
 export const getExternalProviderClientIdConfigured = (provider: ExternalStorageProviderId): boolean =>
-  Boolean(providerConfig(provider).clientId);
+  Boolean(getExternalProviderClientId(provider));
 
 export const beginExternalProviderOAuth = async (provider: ExternalStorageProviderId): Promise<void> => {
   assertSecureContext();
