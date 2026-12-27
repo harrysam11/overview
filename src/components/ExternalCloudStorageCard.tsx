@@ -68,7 +68,7 @@ export const ExternalCloudStorageCard = () => {
   const [objects, setObjects] = useState<RemoteEncryptedObject[]>([]);
   const [passphrase, setPassphrase] = useState("");
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("Choose a provider to connect. Your file contents and filenames are encrypted before upload.");
+  const [status, setStatus] = useState("Offline vault and local encrypted backups work without cloud credentials. Cloud providers are optional and remain disconnected until configured.");
   const configured = useMemo(
     () => Object.fromEntries(PROVIDERS.map((p) => [p.id, getExternalProviderClientIdConfigured(p.id)])) as Record<ExternalStorageProviderId, boolean>,
     [providerClientIds],
@@ -314,7 +314,7 @@ export const ExternalCloudStorageCard = () => {
               <div className="font-medium text-sm">{provider.label}</div>
               <p className="text-xs text-muted-foreground min-h-8">{provider.note}</p>
               {provider.id === "google-drive" ? (
-                <p className="text-[11px] text-muted-foreground">Google client ID and secret are configured server-side in Vercel.</p>
+                <p className="text-[11px] text-muted-foreground">Optional setup: a Google OAuth web client ID in the browser build and its matching confidential secret in Vercel server settings. Never put the secret in the browser.</p>
               ) : (
                 <div className="space-y-1">
                   <Label htmlFor={provider.id + "-client-id"} className="text-[11px]">Your public app ID</Label>
