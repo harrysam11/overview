@@ -96,18 +96,32 @@ export const createGoogleDriveProvider = (getAccessToken: AccessTokenSource): En
     async list() {
       const accessToken = await token(getAccessToken);
       const parentId = await ensureBackupFolder(accessToken);
-      const params = new URLSearchParams({
-        spaces: "drive",
-        q: `'${parentId}' in parents and trashed=false`,
-        pageSize: "100",
-        fields: "files(id,name,size,createdTime)",
-      });
-      const response = await responseOrThrow(await fetch(
-        `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
-        { headers: { Authorization: `Bearer ${accessToken}` } },
-      ), "Google Drive list");
-      const data = await response.json();
-      return Array.isArray(data.files) ? data.files.filter((f: any) => isOurObjectName(f.name)).map(parseGoogleFile) : [];
+      const files: RemoteEncryptedObject[] = [];
+      let pageToken: string | undefined;
+      const seenPageTokens = new Set<string>();
+      for (let page = 0; page < 100; page += 1) {
+        const params = new URLSearchParams({
+          spaces: "drive",
+          q: `'${parentId}' in parents and trashed=false`,
+          pageSize: "100",
+          fields: "nextPageToken,files(id,name,size,createdTime)",
+        });
+        if (pageToken) params.set("pageToken", pageToken);
+        const response = await responseOrThrow(await fetch(
+          `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        ), "Google Drive list");
+        const data = await response.json();
+        if (Array.isArray(data.files)) {
+          files.push(...data.files.filter((f: any) => isOurObjectName(f.name)).map(parseGoogleFile));
+        }
+        const next = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
+        if (!next) return files;
+        if (seenPageTokens.has(next)) throw new Error("Google Drive returned a repeated page token.");
+        seenPageTokens.add(next);
+        pageToken = next;
+      }
+      throw new Error("Google Drive backup listing exceeded the 100-page safety limit.");
     },
     async upload(objectName, envelope) {
       const name = safeObjectName(objectName);
@@ -155,12 +169,27 @@ export const createOneDriveProvider = (getAccessToken: AccessTokenSource): Encry
   provider: "onedrive",
   async list() {
     const accessToken = await token(getAccessToken);
-    const response = await responseOrThrow(await fetch(
-      "https://graph.microsoft.com/v1.0/me/drive/special/approot/children?$select=id,name,size,createdDateTime",
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    ), "OneDrive list");
-    const data = await response.json();
-    return Array.isArray(data.value) ? data.value.filter((v: any) => isOurObjectName(v.name)).map(parseOneDriveItem) : [];
+    const items: RemoteEncryptedObject[] = [];
+    let nextUrl: string | null = "https://graph.microsoft.com/v1.0/me/drive/special/approot/children?$select=id,name,size,createdDateTime";
+    const seenUrls = new Set<string>();
+    for (let page = 0; page < 100 && nextUrl; page += 1) {
+      const parsedUrl = new URL(nextUrl);
+      if (parsedUrl.origin !== "https://graph.microsoft.com" || !parsedUrl.pathname.startsWith("/v1.0/")) {
+        throw new Error("OneDrive returned an unsafe pagination URL.");
+      }
+      if (seenUrls.has(parsedUrl.toString())) throw new Error("OneDrive returned a repeated pagination URL.");
+      seenUrls.add(parsedUrl.toString());
+      const response = await responseOrThrow(await fetch(parsedUrl.toString(), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }), "OneDrive list");
+      const data = await response.json();
+      if (Array.isArray(data.value)) {
+        items.push(...data.value.filter((v: any) => isOurObjectName(v.name)).map(parseOneDriveItem));
+      }
+      nextUrl = typeof data["@odata.nextLink"] === "string" ? data["@odata.nextLink"] : null;
+    }
+    if (nextUrl) throw new Error("OneDrive backup listing exceeded the 100-page safety limit.");
+    return items;
   },
   async upload(objectName, envelope) {
     const name = safeObjectName(objectName);
@@ -198,15 +227,35 @@ export const createDropboxProvider = (getAccessToken: AccessTokenSource): Encryp
   provider: "dropbox",
   async list() {
     const accessToken = await token(getAccessToken);
-    const response = await responseOrThrow(await fetch("https://api.dropboxapi.com/2/files/list_folder", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ path: "", recursive: false, include_deleted: false }),
-    }), "Dropbox list");
-    const data = await response.json();
-    return Array.isArray(data.entries)
-      ? data.entries.filter((e: any) => e[".tag"] === "file" && isOurObjectName(e.name)).map(parseDropboxItem)
-      : [];
+    const items: RemoteEncryptedObject[] = [];
+    let cursor: string | null = null;
+    let hasMore = true;
+    for (let page = 0; page < 100 && hasMore; page += 1) {
+      const endpoint = cursor
+        ? "https://api.dropboxapi.com/2/files/list_folder/continue"
+        : "https://api.dropboxapi.com/2/files/list_folder";
+      const body = cursor
+        ? { cursor }
+        : { path: "", recursive: false, include_deleted: false };
+      const response = await responseOrThrow(await fetch(endpoint, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }), "Dropbox list");
+      const data = await response.json();
+      if (Array.isArray(data.entries)) {
+        items.push(...data.entries.filter((e: any) => e[".tag"] === "file" && isOurObjectName(e.name)).map(parseDropboxItem));
+      }
+      hasMore = data.has_more === true;
+      if (hasMore) {
+        if (typeof data.cursor !== "string" || !data.cursor || data.cursor === cursor) {
+          throw new Error("Dropbox returned an invalid pagination cursor.");
+        }
+        cursor = data.cursor;
+      }
+    }
+    if (hasMore) throw new Error("Dropbox backup listing exceeded the 100-page safety limit.");
+    return items;
   },
   async upload(objectName, envelope) {
     const name = safeObjectName(objectName);
