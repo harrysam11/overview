@@ -4,6 +4,7 @@ import {
   completeExternalProviderOAuth,
   getExternalProviderAccessToken,
   getExternalProviderClientId,
+  getExternalProviderClientIdConfigured,
   setExternalProviderClientId,
 } from "./externalStorageOAuth";
 
@@ -103,4 +104,23 @@ describe("owner-managed public OAuth app IDs", () => {
     expect(getExternalProviderClientId("dropbox")).toBe("build-fallback");
     expect(() => setExternalProviderClientId("google-drive", "browser-secret")).toThrow("configured together in the server environment");
   });
+  it("keeps every provider disabled when its optional app ID is missing", () => {
+    vi.stubEnv("VITE_GOOGLE_DRIVE_CLIENT_ID", "");
+    vi.stubEnv("VITE_ONEDRIVE_CLIENT_ID", "");
+    vi.stubEnv("VITE_DROPBOX_APP_KEY", "");
+    const local = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => local.set(key, value),
+      removeItem: (key: string) => local.delete(key),
+    });
+    expect(getExternalProviderClientIdConfigured("google-drive")).toBe(false);
+    expect(getExternalProviderClientIdConfigured("onedrive")).toBe(false);
+    expect(getExternalProviderClientIdConfigured("dropbox")).toBe(false);
+    setExternalProviderClientId("onedrive", "public-ms-app-id");
+    setExternalProviderClientId("dropbox", "public-dropbox-app-key");
+    expect(getExternalProviderClientIdConfigured("onedrive")).toBe(true);
+    expect(getExternalProviderClientIdConfigured("dropbox")).toBe(true);
+  });
+
 });
