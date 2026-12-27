@@ -1,4 +1,5 @@
 import {
+  parseEncryptedExternalFile,
   validateEncryptedExternalFile,
   type EncryptedExternalFile,
 } from "./encryptedExternalFile";
@@ -36,58 +37,115 @@ const responseOrThrow = async (response: Response, operation: string) => {
   return response;
 };
 const parseEnvelope = async (response: Response): Promise<EncryptedExternalFile> =>
-  validateEncryptedExternalFile(await response.json());
+  parseEncryptedExternalFile(await response.json());
 
 const parseGoogleFile = (value: any): RemoteEncryptedObject => ({
   id: String(value.id), name: safeObjectName(String(value.name)),
   size: Number.isFinite(Number(value.size)) ? Number(value.size) : undefined,
   createdAt: typeof value.createdTime === "string" ? value.createdTime : undefined,
 });
-export const createGoogleDriveProvider = (getAccessToken: AccessTokenSource): EncryptedStorageProvider => ({
-  provider: "google-drive",
-  async list() {
-    const accessToken = await token(getAccessToken);
-    const response = await responseOrThrow(await fetch(
-      "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=trashed%3Dfalse&pageSize=100&fields=files(id%2Cname%2Csize%2CcreatedTime)",
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    ), "Google Drive list");
-    const data = await response.json();
-    return Array.isArray(data.files) ? data.files.filter((f: any) => isOurObjectName(f.name)).map(parseGoogleFile) : [];
-  },
-  async upload(objectName, envelope) {
-    const name = safeObjectName(objectName);
-    const encrypted = validateEncryptedExternalFile(envelope);
-    const accessToken = await token(getAccessToken);
-    const boundary = `habitflow_${crypto.randomUUID().replace(/-/g, "")}`;
-    const metadata = JSON.stringify({ name, mimeType: "application/json", parents: ["appDataFolder"] });
-    const payload = JSON.stringify(encrypted);
-    const body = [
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`,
-      `--${boundary}\r\nContent-Type: application/json\r\n\r\n${payload}\r\n`,
-      `--${boundary}--`,
-    ].join("");
-    const response = await responseOrThrow(await fetch(
-      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id%2Cname%2Csize%2CcreatedTime",
-      { method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": `multipart/related; boundary=${boundary}` }, body },
-    ), "Google Drive upload");
-    return parseGoogleFile(await response.json());
-  },
-  async download(object) {
-    const accessToken = await token(getAccessToken);
-    const response = await responseOrThrow(await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(object.id)}?alt=media`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    ), "Google Drive download");
-    return parseEnvelope(response);
-  },
-  async delete(object) {
-    const accessToken = await token(getAccessToken);
-    await responseOrThrow(await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(object.id)}`,
-      { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } },
-    ), "Google Drive delete");
-  },
-});
+
+export const createGoogleDriveProvider = (getAccessToken: AccessTokenSource): EncryptedStorageProvider => {
+  let folderId: string | null = null;
+  let folderPromise: Promise<string> | null = null;
+  const ensureBackupFolder = async (accessToken: string): Promise<string> => {
+    if (folderId) return folderId;
+    if (!folderPromise) {
+      folderPromise = (async () => {
+        const params = new URLSearchParams({
+          spaces: "drive",
+          q: "appProperties has { key='habitflow' and value='secure-backup-folder' } and trashed=false",
+          pageSize: "1",
+          fields: "files(id,name)",
+        });
+        const lookup = await responseOrThrow(await fetch(
+          `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        ), "Google Drive folder lookup");
+        const found = await lookup.json();
+        if (Array.isArray(found.files) && found.files[0]?.id) return String(found.files[0].id);
+
+        const created = await responseOrThrow(await fetch(
+          "https://www.googleapis.com/drive/v3/files?fields=id%2Cname",
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: "HabitFlow Backups",
+              mimeType: "application/vnd.google-apps.folder",
+              appProperties: { habitflow: "secure-backup-folder" },
+            }),
+          },
+        ), "Google Drive folder creation");
+        const folder = await created.json();
+        if (typeof folder.id !== "string" || !folder.id) throw new Error("Google Drive did not return a backup folder ID.");
+        return folder.id;
+      })();
+    }
+    try {
+      folderId = await folderPromise;
+      return folderId;
+    } catch (error) {
+      folderPromise = null;
+      throw error;
+    }
+  };
+
+  return {
+    provider: "google-drive",
+    async list() {
+      const accessToken = await token(getAccessToken);
+      const parentId = await ensureBackupFolder(accessToken);
+      const params = new URLSearchParams({
+        spaces: "drive",
+        q: `'${parentId}' in parents and trashed=false`,
+        pageSize: "100",
+        fields: "files(id,name,size,createdTime)",
+      });
+      const response = await responseOrThrow(await fetch(
+        `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+      ), "Google Drive list");
+      const data = await response.json();
+      return Array.isArray(data.files) ? data.files.filter((f: any) => isOurObjectName(f.name)).map(parseGoogleFile) : [];
+    },
+    async upload(objectName, envelope) {
+      const name = safeObjectName(objectName);
+      const encrypted = validateEncryptedExternalFile(envelope);
+      const accessToken = await token(getAccessToken);
+      const parentId = await ensureBackupFolder(accessToken);
+      const boundary = `habitflow_${crypto.randomUUID().replace(/-/g, "")}`;
+      const metadata = JSON.stringify({ name, mimeType: "application/json", parents: [parentId] });
+      const payload = JSON.stringify(encrypted);
+      const body = [
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`,
+        `--${boundary}\r\nContent-Type: application/json\r\n\r\n${payload}\r\n`,
+        `--${boundary}--`,
+      ].join("");
+      const response = await responseOrThrow(await fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id%2Cname%2Csize%2CcreatedTime",
+        { method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": `multipart/related; boundary=${boundary}` }, body },
+      ), "Google Drive upload");
+      return parseGoogleFile(await response.json());
+    },
+    async download(object) {
+      const accessToken = await token(getAccessToken);
+      const response = await responseOrThrow(await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(object.id)}?alt=media`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+      ), "Google Drive download");
+      return parseEnvelope(response);
+    },
+    async delete(object) {
+      const accessToken = await token(getAccessToken);
+      await responseOrThrow(await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(object.id)}`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } },
+      ), "Google Drive delete");
+    },
+  };
+};
+
 const parseOneDriveItem = (value: any): RemoteEncryptedObject => ({
   id: String(value.id), name: safeObjectName(String(value.name)),
   size: Number.isFinite(Number(value.size)) ? Number(value.size) : undefined,
@@ -130,6 +188,7 @@ export const createOneDriveProvider = (getAccessToken: AccessTokenSource): Encry
     ), "OneDrive delete");
   },
 });
+
 const parseDropboxItem = (value: any): RemoteEncryptedObject => ({
   id: String(value.id), name: safeObjectName(String(value.name)),
   size: Number.isFinite(Number(value.size)) ? Number(value.size) : undefined,

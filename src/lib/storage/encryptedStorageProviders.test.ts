@@ -20,20 +20,25 @@ describe("external provider adapters", () => {
     { label: "Google Drive", factory: createGoogleDriveProvider },
     { label: "OneDrive", factory: createOneDriveProvider },
     { label: "Dropbox", factory: createDropboxProvider },
-  ])("$label uploads only the encrypted envelope and opaque object name", async ({ factory }) => {
+  ])("$label uploads only the encrypted envelope and opaque object name", async ({ label, factory }) => {
     const encrypted = await envelope();
     const objectName = createOpaqueExternalObjectName();
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
-      id: "remote-id", name: objectName, size: 300,
-      createdTime: "2026-01-01T00:00:00Z",
-      createdDateTime: "2026-01-01T00:00:00Z",
-      server_modified: "2026-01-01T00:00:00Z",
-    }), { status: 200 }));
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => {
+      if (label === "Google Drive" && String(url).includes("files?spaces=drive")) {
+        return new Response(JSON.stringify({ files: [{ id: "folder-id", name: "HabitFlow Backups" }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        id: "remote-id", name: objectName, size: 300,
+        createdTime: "2026-01-01T00:00:00Z",
+        createdDateTime: "2026-01-01T00:00:00Z",
+        server_modified: "2026-01-01T00:00:00Z",
+      }), { status: 200 });
+    });
     vi.stubGlobal("fetch", fetchMock);
     const provider = factory(accessToken);
     const result = await provider.upload(objectName, encrypted);
     expect(result.name).toBe(objectName);
-    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    const init = fetchMock.mock.calls[fetchMock.mock.calls.length - 1][1] as RequestInit;
     const body = String(init.body);
     expect(body).toContain(encrypted.ciphertext);
     expect(body).not.toContain("secret-name.txt");

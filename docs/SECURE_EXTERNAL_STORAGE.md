@@ -12,6 +12,7 @@ HabitFlow encrypts file bytes and file metadata in the client before calling a p
 - Authenticated additional data binds ciphertext to app format/version and caller-supplied owner scope.
 - Original filename and MIME type are encrypted, not provider metadata.
 - Strict envelope validation and authenticated decryption.
+- Uploads accept only envelope objects generated locally or authenticated by successful decryption in the current app session.
 - 25 MiB hard limit. This implementation buffers one file in memory; do not raise the limit or use it for large files without a separately reviewed streaming/chunked format.
 
 The passphrase is supplied at call time and is never persisted by this module. The caller must obtain it from the unlocked local vault; never put it in URLs, logs, analytics, provider metadata, or source code.
@@ -21,7 +22,7 @@ The passphrase is supplied at call time and is never persisted by this module. T
 `src/lib/storage/encryptedStorageProviders.ts` contains upload/list/download/explicit-delete adapters for Google Drive, OneDrive, and Dropbox. They accept only validated encrypted envelopes and opaque object names. They receive an access-token callback; the OAuth/UI layer must keep tokens in memory and supply a fresh token. Never store tokens in localStorage, IndexedDB, React state, URLs, or logs.
 
 App-folder boundaries:
-- Google Drive: `appDataFolder` (scope `https://www.googleapis.com/auth/drive.appdata`).
+- Google Drive: a user-visible `HabitFlow Backups` folder created and accessed using the non-sensitive `drive.file` scope. The adapter tags its folder with app-private metadata and only lists its opaque backup objects.
 - OneDrive: `special/approot` (delegated scope `Files.ReadWrite.AppFolder`).
 - Dropbox: app-folder root (configure the Dropbox app as App Folder).
 
@@ -48,4 +49,4 @@ The companion is not yet bridged to the PWA, does not provide cloud OAuth, and d
 
 ## Current status
 
-This branch now contains the encryption primitive, provider API adapters, an initial Android SAF companion, and unit tests. It does not yet include OAuth authorization UI/token refresh, HabitFlow settings UI and user-facing connect/backup/restore workflow, PWA/native bridge, cloud/background sync orchestration, or provider sandbox end-to-end tests. Do not describe this as a production-ready connected automatic backup solution until those pieces and checks are complete.
+This branch contains the encryption primitive, provider API adapters, an initial Android SAF companion, and unit tests. It does not yet include OAuth authorization UI/token refresh, HabitFlow settings UI and user-facing connect/backup/restore workflow, PWA/native bridge, cloud/background sync orchestration, or provider sandbox end-to-end tests. Do not describe this as a production-ready connected automatic backup solution until those pieces and checks are complete.
