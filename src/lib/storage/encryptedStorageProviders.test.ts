@@ -1,0 +1,56 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createDropboxProvider,
+  createGoogleDriveProvider,
+  createOneDriveProvider,
+} from "./encryptedStorageProviders";
+import { encryptExternalFile, createOpaqueExternalObjectName } from "./encryptedExternalFile";
+
+const accessToken = async () => "synthetic-access-token";
+const envelope = async () => encryptExternalFile(
+  new File(["private bytes"], "secret-name.txt", { type: "text/plain" }),
+  "synthetic-provider-test-passphrase",
+  "test-owner",
+);
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("external provider adapters", () => {
+  it.each([
+    ["Google Drive", createGoogleDriveProvider],
+    ["OneDrive", createOneDriveProvider],
+    ["Dropbox", createDropboxProvider],
+  ])("%s uploads only the encrypted envelope and opaque object name", async (_label, factory) => {
+    const encrypted = await envelope();
+    const objectName = createOpaqueExternalObjectName();
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ id: "remote-id", name: objectName, size: 300, createdTime: "2026-01-01T00:00:00Z", createdDateTime: "2026-01-01T00:00:00Z", server_modified: "2026-01-01T00:00:00Z" }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = factory(accessToken);
+    const result = await provider.upload(objectName, encrypted);
+    expect(result.name).toBe(objectName);
+    const request = fetchMock.mock.calls[0];
+    const init = request[1] as RequestInit;
+    const body = String(init.body);
+    expect(body).toContain(encrypted.ciphertext);
+    expect(body).not.toContain("secret-name.txt");
+    expect(body).not.toContain("private bytes");
+    expect(String(init.headers)).not.toContain("synthetic-provider-test-passphrase");
+  });
+
+  it("rejects unsafe remote object names before making a request", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = createDropboxProvider(accessToken);
+    await expect(provider.upload("../secret-name.txt", await envelope())).rejects.toThrow("Invalid encrypted backup object name.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not expose provider response bodies in HTTP errors", async () => {
+    const fetchMock = vi.fn(async () => new Response("private provider error detail", { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = createDropboxProvider(accessToken);
+    await expect(provider.list()).rejects.toThrow("Dropbox list failed (HTTP 403). Reconnect the provider or try again.");
+  });
+});
