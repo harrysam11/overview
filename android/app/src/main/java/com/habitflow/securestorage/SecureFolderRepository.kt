@@ -30,16 +30,20 @@ object SecureFolderRepository {
                     val input = context.contentResolver.openInputStream(document.uri)
                         ?: throw IllegalStateException("Could not read selected document.")
                     val bytes = input.use { readBounded(it) }
-                    val envelope = SecureFolderCrypto.encrypt(
-                        document.name!!, document.type ?: "application/octet-stream", bytes, passphrase,
-                    )
-                    target = root.createFile("application/json", SecureFolderCrypto.opaqueName())
-                        ?: throw IllegalStateException("Could not create encrypted backup file.")
-                    context.contentResolver.openOutputStream(target.uri, "w")?.use {
-                        it.write(envelope.toString().toByteArray(StandardCharsets.UTF_8))
-                        it.flush()
-                    } ?: throw IllegalStateException("Could not write encrypted backup file.")
-                    completed++
+                    try {
+                        val envelope = SecureFolderCrypto.encrypt(
+                            document.name!!, document.type ?: "application/octet-stream", bytes, passphrase,
+                        )
+                        target = root.createFile("application/json", SecureFolderCrypto.opaqueName())
+                            ?: throw IllegalStateException("Could not create encrypted backup file.")
+                        context.contentResolver.openOutputStream(target.uri, "w")?.use {
+                            it.write(envelope.toString().toByteArray(StandardCharsets.UTF_8))
+                            it.flush()
+                        } ?: throw IllegalStateException("Could not write encrypted backup file.")
+                        completed++
+                    } finally {
+                        bytes.fill(0)
+                    }
                 } catch (_: Exception) {
                     target?.delete()
                     failed++

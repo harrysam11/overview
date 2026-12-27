@@ -32,13 +32,8 @@ class SecureFolderCryptoTest {
         assertThrows(Exception::class.java) { SecureFolderCrypto.decrypt(encrypted, password) }
     }
 
-    @Test fun pbkdf2MatchesRfc6070Sha256Vector() {
-        val actual = SecureFolderCrypto.pbkdf2Sha256(
-            "password".toByteArray(),
-            "salt".toByteArray(),
-            1,
-            32,
-        )
+    @Test fun pbkdf2MatchesKnownSha256Vector() {
+        val actual = SecureFolderCrypto.pbkdf2Sha256("password".toByteArray(), "salt".toByteArray(), 1, 32)
         assertEquals(
             "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
             actual.joinToString("") { "%02x".format(it) },

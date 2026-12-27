@@ -18,7 +18,7 @@ The passphrase is supplied at call time and is never persisted by this module. T
 
 ### Provider adapters
 
-`src/lib/storage/encryptedStorageProviders.ts` contains upload/list/download/explicit-delete adapters for Google Drive, OneDrive, and Dropbox. They accept only serialized encrypted envelopes and opaque object names. They receive an access-token callback; the OAuth/UI layer must keep tokens in memory and supply a fresh token. Never store tokens in localStorage, IndexedDB, React state, URLs, or logs.
+`src/lib/storage/encryptedStorageProviders.ts` contains upload/list/download/explicit-delete adapters for Google Drive, OneDrive, and Dropbox. They accept only validated encrypted envelopes and opaque object names. They receive an access-token callback; the OAuth/UI layer must keep tokens in memory and supply a fresh token. Never store tokens in localStorage, IndexedDB, React state, URLs, or logs.
 
 App-folder boundaries:
 - Google Drive: `appDataFolder` (scope `https://www.googleapis.com/auth/drive.appdata`).
@@ -27,11 +27,13 @@ App-folder boundaries:
 
 Uploads use create/add semantics and opaque object names. The adapter does not implement OAuth, token refresh, background sync, disconnect cleanup, or automatic deletion. The explicit `delete` method is only for a separately confirmed user deletion action. Provider APIs and OAuth scopes must be validated against current provider documentation and test accounts before enabling in the UI.
 
-## Android companion requirements
+## Android companion status
 
-The web app cannot retain unrestricted Android folder access. The native companion must use Android Storage Access Framework (SAF) document/folder pickers and persist only user-granted URI permissions. Encrypt before writing to the selected document tree. Use Android Keystore to wrap a locally generated key; do not export the key or request broad storage permissions. Background retries must use WorkManager with network constraints and must not silently overwrite or delete user files.
+An initial native Android app now exists under `android/`. It uses Android's Storage Access Framework (SAF) to request access only to a user-selected folder, stores the persistable folder URI permission, encrypts top-level files into opaque `.hfe` copies, and restores encrypted copies without overwriting existing files. Original files are never deleted. It does not request broad storage or internet permission, disables Android app backup, and blocks screenshots while open.
 
-The companion bridge must accept messages only from the exact HabitFlow production origin, validate a narrow versioned message schema, and expose no general filesystem or arbitrary URL method to web content. Prefer a signed/deep-link handoff over a broad JavaScript interface.
+The Android implementation uses the same PBKDF2/AES-GCM envelope and owner scope as the web module. The passphrase is entered for each operation and is not persisted. It currently does not use Android Keystore because it does not cache encryption keys or provider tokens. A future OAuth/token cache must use Keystore-backed encryption.
+
+The companion is not yet bridged to the PWA, does not provide cloud OAuth, and does not run background WorkManager sync. It is a standalone local-folder encrypt/restore tool at this stage.
 
 ## Release gates
 
@@ -46,4 +48,4 @@ The companion bridge must accept messages only from the exact HabitFlow producti
 
 ## Current status
 
-This branch provides the reusable encryption primitive, provider API adapters, and tests. It does not yet include the OAuth authorization UI/token refresh, integration settings UI, Android companion APK, persistent folder sync, or background sync orchestration. Do not describe the integration as production-ready until those pieces and end-to-end tests are complete.
+This branch now contains the encryption primitive, provider API adapters, an initial Android SAF companion, and unit tests. It does not yet include OAuth authorization UI/token refresh, HabitFlow settings UI and user-facing connect/backup/restore workflow, PWA/native bridge, cloud/background sync orchestration, or provider sandbox end-to-end tests. Do not describe this as a production-ready connected automatic backup solution until those pieces and checks are complete.
