@@ -129,7 +129,7 @@ export const getExternalProviderClientIdConfigured = (provider: ExternalStorageP
 export const beginExternalProviderOAuth = async (provider: ExternalStorageProviderId): Promise<void> => {
   assertSecureContext();
   const config = providerConfig(provider);
-  if (!config.clientId) throw new Error(`Add the public ${provider} client ID to the Vercel environment and rebuild before connecting.`);
+  if (!config.clientId) throw new Error(`Enter and save your public ${provider} app ID in the cloud storage panel before connecting.`);
   const verifier = randomString(48);
   const state = randomString(32);
   const callback = redirectUri();

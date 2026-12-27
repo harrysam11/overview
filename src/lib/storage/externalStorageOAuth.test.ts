@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   beginExternalProviderOAuth,
   completeExternalProviderOAuth,
-  getExternalProviderAccessToken,
+  getExternalProviderAccessToken,\n  getExternalProviderClientId,\n  setExternalProviderClientId,
 } from "./externalStorageOAuth";
 
 const origin = "https://overview-silk.vercel.app";
@@ -83,5 +83,22 @@ describe("external provider OAuth", () => {
     setupBrowser();
     await expect(beginExternalProviderOAuth("dropbox")).rejects.toThrow("public dropbox client ID");
     expect(storage.size).toBe(0);
+  });
+});
+
+describe("owner-managed public OAuth app IDs", () => {
+  it("stores OneDrive and Dropbox public identifiers locally without treating them as secrets", () => {
+    const local = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => local.set(key, value),
+      removeItem: (key: string) => local.delete(key),
+    });
+    vi.stubEnv("VITE_DROPBOX_APP_KEY", "build-fallback");
+    setExternalProviderClientId("dropbox", "owner-dropbox-app-id");
+    expect(getExternalProviderClientId("dropbox")).toBe("owner-dropbox-app-id");
+    setExternalProviderClientId("dropbox", "");
+    expect(getExternalProviderClientId("dropbox")).toBe("build-fallback");
+    expect(() => setExternalProviderClientId("google-drive", "browser-secret")).toThrow("configured together in the server environment");
   });
 });

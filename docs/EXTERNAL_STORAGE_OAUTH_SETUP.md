@@ -11,8 +11,8 @@ Set these Vercel environment variables:
 | `VITE_GOOGLE_DRIVE_CLIENT_ID` | Browser build | Public Google OAuth client ID |
 | `GOOGLE_DRIVE_CLIENT_ID` | Server only | Same Google OAuth client ID for token exchange |
 | `GOOGLE_DRIVE_CLIENT_SECRET` | Server only | Google confidential client secret; never prefix with `VITE_` |
-| `VITE_ONEDRIVE_CLIENT_ID` | Browser build | Public Microsoft application (client) ID |
-| `VITE_DROPBOX_APP_KEY` | Browser build | Public Dropbox app key |
+| `VITE_ONEDRIVE_CLIENT_ID` | Browser build (optional fallback) | Public Microsoft application (client) ID |
+| `VITE_DROPBOX_APP_KEY` | Browser build (optional fallback) | Public Dropbox app key |
 
 Only public identifiers are exposed in the browser bundle. The Google client secret is read only by the Vercel serverless token-exchange endpoint at `/api/oauth/google/token`. It is never returned to the browser. Do not add secrets, service-account keys, refresh tokens, or passwords to `VITE_` variables, source files, or this repository.
 
