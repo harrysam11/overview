@@ -11,6 +11,8 @@ import {
   disconnectExternalProvider,
   getExternalProviderAccessToken,
   getExternalProviderClientIdConfigured,
+  getExternalProviderClientId,
+  setExternalProviderClientId,
   isExternalProviderConnected,
   type ExternalStorageProviderId,
 } from "@/lib/storage/externalStorageOAuth";
@@ -58,14 +60,29 @@ export const ExternalCloudStorageCard = () => {
   const localRestoreRef = useRef<HTMLInputElement>(null);
   const [localDirectory, setLocalDirectory] = useState<LocalDirectoryHandle | null>(null);
   const [connectedProvider, setConnectedProvider] = useState<ExternalStorageProviderId | null>(null);
+  const [providerClientIds, setProviderClientIds] = useState<Record<ExternalStorageProviderId, string>>({
+    "google-drive": getExternalProviderClientId("google-drive"),
+    onedrive: getExternalProviderClientId("onedrive"),
+    dropbox: getExternalProviderClientId("dropbox"),
+  });
   const [objects, setObjects] = useState<RemoteEncryptedObject[]>([]);
   const [passphrase, setPassphrase] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Choose a provider to connect. Your file contents and filenames are encrypted before upload.");
   const configured = useMemo(
     () => Object.fromEntries(PROVIDERS.map((p) => [p.id, getExternalProviderClientIdConfigured(p.id)])) as Record<ExternalStorageProviderId, boolean>,
-    [],
+    [providerClientIds],
   );
+
+  const saveProviderClientId = (providerId: ExternalStorageProviderId) => {
+    try {
+      setExternalProviderClientId(providerId, providerClientIds[providerId]);
+      setProviderClientIds((current) => ({ ...current, [providerId]: getExternalProviderClientId(providerId) }));
+      toast({ title: "Public app ID saved", description: "This identifier is not a secret and is stored only in this browser." });
+    } catch (error) {
+      toast({ title: "Could not save app ID", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+    }
+  };
 
   const refreshObjects = async (providerId = connectedProvider) => {
     if (!providerId || !isExternalProviderConnected(providerId)) return;
@@ -296,6 +313,15 @@ export const ExternalCloudStorageCard = () => {
             <div key={provider.id} className="rounded-lg border p-3 space-y-2">
               <div className="font-medium text-sm">{provider.label}</div>
               <p className="text-xs text-muted-foreground min-h-8">{provider.note}</p>
+              {provider.id === "google-drive" ? (
+                <p className="text-[11px] text-muted-foreground">Google client ID and secret are configured server-side in Vercel.</p>
+              ) : (
+                <div className="space-y-1">
+                  <Label htmlFor={provider.id + "-client-id"} className="text-[11px]">Your public app ID</Label>
+                  <Input id={provider.id + "-client-id"} value={providerClientIds[provider.id]} onChange={(event) => setProviderClientIds((current) => ({ ...current, [provider.id]: event.target.value }))} placeholder="Paste app client ID / key" className="h-8 text-xs" />
+                  <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => saveProviderClientId(provider.id)}>Save app ID</Button>
+                </div>
+              )}
               <Button
                 className="w-full"
                 size="sm"
