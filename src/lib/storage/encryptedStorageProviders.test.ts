@@ -40,13 +40,17 @@ describe("external provider adapters", () => {
     expect(body).not.toContain("private bytes");
     expect(JSON.stringify(init.headers)).not.toContain("synthetic-provider-test-passphrase");
   });
-  it("rejects non-encrypted payloads before making a request", async () => {
+  it("rejects a forged envelope before making a request", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const provider = createDropboxProvider(accessToken);
-    await expect(provider.upload(createOpaqueExternalObjectName(), {
-      name: "plain.txt", contents: "plain text",
-    } as any)).rejects.toThrow("Only a valid encrypted HabitFlow file envelope can be uploaded.");
+    const forged = {
+      app: "habitflow-lifeos", format: "habitflow-encrypted-file", version: 1,
+      kdf: "PBKDF2-SHA256", iterations: 310000,
+      salt: "A".repeat(24), iv: "A".repeat(16), ciphertext: btoa("plain text"),
+    };
+    await expect(provider.upload(createOpaqueExternalObjectName(), forged as any))
+      .rejects.toThrow("Only a locally encrypted or authenticated HabitFlow file can be uploaded.");
     expect(fetchMock).not.toHaveBeenCalled();
   });
   it("rejects unsafe remote object names before making a request", async () => {

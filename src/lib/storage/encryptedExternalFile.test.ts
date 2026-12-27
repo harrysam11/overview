@@ -3,6 +3,7 @@ import {
   createOpaqueExternalObjectName,
   decryptExternalFile,
   encryptExternalFile,
+  validateEncryptedExternalFile,
 } from "./encryptedExternalFile";
 
 const passphrase = "test-only-habitflow-passphrase-2026";
@@ -25,6 +26,15 @@ describe("external file encryption", () => {
     expect(await restored.blob.text()).toBe("private document contents");
     expect(JSON.stringify(envelope)).not.toContain("private-notes.txt");
     expect(JSON.stringify(envelope)).not.toContain("private document contents");
+    expect(validateEncryptedExternalFile(envelope)).toEqual(envelope);
+  });
+  it("requires authentication before a serialized envelope can be uploaded", async () => {
+    const envelope = await encryptExternalFile(makeFile(), passphrase, ownerScope);
+    const serialized = JSON.parse(JSON.stringify(envelope));
+    expect(() => validateEncryptedExternalFile(serialized))
+      .toThrow("Only a locally encrypted or authenticated HabitFlow file can be uploaded.");
+    await decryptExternalFile(serialized, passphrase, ownerScope);
+    expect(validateEncryptedExternalFile(serialized)).toEqual(envelope);
   });
   it("rejects a wrong passphrase", async () => {
     const envelope = await encryptExternalFile(makeFile(), passphrase, ownerScope);

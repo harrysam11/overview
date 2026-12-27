@@ -7,6 +7,7 @@ const KDF_ITERATIONS = 310_000;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
+const trustedEnvelopes = new WeakSet<object>();
 
 const envelopeSchema = z.object({
   app: z.literal(APP_ID),
@@ -21,10 +22,18 @@ const envelopeSchema = z.object({
 
 export type EncryptedExternalFile = z.infer<typeof envelopeSchema>;
 
-export const validateEncryptedExternalFile = (value: unknown): EncryptedExternalFile => {
+export const parseEncryptedExternalFile = (value: unknown): EncryptedExternalFile => {
   const parsed = envelopeSchema.safeParse(value);
-  if (!parsed.success) throw new Error("Only a valid encrypted HabitFlow file envelope can be uploaded.");
+  if (!parsed.success) throw new Error("Encrypted file format is invalid or unsupported.");
   return parsed.data;
+};
+
+export const validateEncryptedExternalFile = (value: unknown): EncryptedExternalFile => {
+  const parsed = parseEncryptedExternalFile(value);
+  if (!value || typeof value !== "object" || !trustedEnvelopes.has(value)) {
+    throw new Error("Only a locally encrypted or authenticated HabitFlow file can be uploaded.");
+  }
+  return parsed;
 };
 
 export interface DecryptedExternalFile {
@@ -40,37 +49,26 @@ const toBase64 = (bytes: Uint8Array): string => {
   }
   return btoa(binary);
 };
-
 const fromBase64 = (value: string): Uint8Array<ArrayBuffer> => {
   const binary = atob(value);
   return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 };
-
 const randomBytes = (length: number): Uint8Array<ArrayBuffer> => {
   const bytes = new Uint8Array(length);
   crypto.getRandomValues(bytes);
   return bytes;
 };
-
 const deriveKey = async (passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> => {
   if (!globalThis.crypto?.subtle) throw new Error("Secure encryption requires HTTPS or localhost and Web Crypto.");
   if (passphrase.length < 12 || passphrase.length > 1024) throw new Error("Use an encryption passphrase between 12 and 1,024 characters.");
   const material = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(passphrase.normalize("NFKC")),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
+    "raw", encoder.encode(passphrase.normalize("NFKC")), "PBKDF2", false, ["deriveKey"],
   );
   return crypto.subtle.deriveKey(
     { name: "PBKDF2", salt, iterations: KDF_ITERATIONS, hash: "SHA-256" },
-    material,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
+    material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
   );
 };
-
 const aadFor = (ownerScope: string) => {
   if (!ownerScope || ownerScope.length > 256) throw new Error("A valid owner scope is required.");
   return encoder.encode(`${APP_ID}:${FORMAT}:v${VERSION}:${ownerScope}`);
@@ -91,26 +89,28 @@ export const encryptExternalFile = async (
   new DataView(plaintext.buffer).setUint32(0, metadata.byteLength, false);
   plaintext.set(metadata, 4);
   plaintext.set(content, 4 + metadata.byteLength);
-
   const salt = randomBytes(16);
   const iv = randomBytes(12);
-  const key = await deriveKey(passphrase, salt);
-  const encrypted = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: aadFor(ownerScope), tagLength: 128 },
-    key,
-    plaintext,
-  );
-
-  return validateEncryptedExternalFile({
-    app: APP_ID,
-    format: FORMAT,
-    version: VERSION,
-    kdf: "PBKDF2-SHA256",
-    iterations: KDF_ITERATIONS,
-    salt: toBase64(salt),
-    iv: toBase64(iv),
-    ciphertext: toBase64(new Uint8Array(encrypted)),
+  let ciphertext: ArrayBuffer;
+  try {
+    const key = await deriveKey(passphrase, salt);
+    ciphertext = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: aadFor(ownerScope), tagLength: 128 },
+      key,
+      plaintext,
+    );
+  } finally {
+    plaintext.fill(0);
+    content.fill(0);
+    metadata.fill(0);
+  }
+  const envelope = envelopeSchema.parse({
+    app: APP_ID, format: FORMAT, version: VERSION, kdf: "PBKDF2-SHA256",
+    iterations: KDF_ITERATIONS, salt: toBase64(salt), iv: toBase64(iv),
+    ciphertext: toBase64(new Uint8Array(ciphertext)),
   });
+  trustedEnvelopes.add(envelope);
+  return envelope;
 };
 
 export const decryptExternalFile = async (
@@ -118,35 +118,36 @@ export const decryptExternalFile = async (
   passphrase: string,
   ownerScope: string,
 ): Promise<DecryptedExternalFile> => {
-  const parsed = envelopeSchema.safeParse(value);
-  if (!parsed.success) throw new Error("Encrypted file format is invalid or unsupported.");
+  const envelope = parseEncryptedExternalFile(value);
   try {
-    const envelope = parsed.data;
     const key = await deriveKey(passphrase, fromBase64(envelope.salt));
     const plaintext = new Uint8Array(await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: fromBase64(envelope.iv), additionalData: aadFor(ownerScope), tagLength: 128 },
       key,
       fromBase64(envelope.ciphertext),
     ));
-    if (plaintext.byteLength < 4) throw new Error("Invalid encrypted file payload.");
-    const metadataLength = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength).getUint32(0, false);
-    if (metadataLength < 2 || metadataLength > 1024 || 4 + metadataLength > plaintext.byteLength) {
-      throw new Error("Invalid encrypted file metadata.");
+    try {
+      if (plaintext.byteLength < 4) throw new Error("Invalid encrypted file payload.");
+      const metadataLength = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength).getUint32(0, false);
+      if (metadataLength < 2 || metadataLength > 1024 || 4 + metadataLength > plaintext.byteLength) {
+        throw new Error("Invalid encrypted file metadata.");
+      }
+      const metadata = JSON.parse(decoder.decode(plaintext.subarray(4, 4 + metadataLength))) as {
+        name?: unknown; type?: unknown; size?: unknown;
+      };
+      const content = plaintext.slice(4 + metadataLength);
+      if (
+        typeof metadata.name !== "string" || metadata.name.length > 255 ||
+        typeof metadata.type !== "string" || metadata.type.length > 255 ||
+        metadata.size !== content.byteLength
+      ) throw new Error("Encrypted file metadata failed validation.");
+      const blob = new Blob([content], { type: metadata.type || "application/octet-stream" });
+      content.fill(0);
+      trustedEnvelopes.add(value as object);
+      return { name: metadata.name, type: metadata.type || "application/octet-stream", blob };
+    } finally {
+      plaintext.fill(0);
     }
-    const metadata = JSON.parse(decoder.decode(plaintext.subarray(4, 4 + metadataLength))) as {
-      name?: unknown; type?: unknown; size?: unknown;
-    };
-    const content = plaintext.subarray(4 + metadataLength);
-    if (
-      typeof metadata.name !== "string" || metadata.name.length > 255 ||
-      typeof metadata.type !== "string" || metadata.type.length > 255 ||
-      metadata.size !== content.byteLength
-    ) throw new Error("Encrypted file metadata failed validation.");
-    return {
-      name: metadata.name,
-      type: metadata.type || "application/octet-stream",
-      blob: new Blob([content], { type: metadata.type || "application/octet-stream" }),
-    };
   } catch {
     throw new Error("Encryption passphrase is incorrect or the encrypted file was modified.");
   }
