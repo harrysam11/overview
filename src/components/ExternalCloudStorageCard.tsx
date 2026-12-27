@@ -73,7 +73,6 @@ export const ExternalCloudStorageCard = () => {
     completeExternalProviderOAuth().then(async (providerId) => {
       if (!providerId || !active) return;
       setConnectedProvider(providerId);
-      setSelectedProvider(providerId);
       try {
         const remote = await createProvider(providerId).list();
         if (!active) return;
