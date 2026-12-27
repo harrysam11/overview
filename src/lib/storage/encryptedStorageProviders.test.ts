@@ -45,6 +45,51 @@ describe("external provider adapters", () => {
     expect(body).not.toContain("private bytes");
     expect(JSON.stringify(init.headers)).not.toContain("synthetic-provider-test-passphrase");
   });
+  it.each([
+    { label: "Google Drive", factory: createGoogleDriveProvider },
+    { label: "OneDrive", factory: createOneDriveProvider },
+    { label: "Dropbox", factory: createDropboxProvider },
+  ])("$label lists encrypted backups across provider pages", async ({ label, factory }) => {
+    const firstName = createOpaqueExternalObjectName();
+    const secondName = createOpaqueExternalObjectName();
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (label === "Google Drive" && target.includes("files?spaces=drive") && !target.includes("pageToken=")) {
+        if (target.includes("appProperties")) return new Response(JSON.stringify({ files: [{ id: "folder-id", name: "HabitFlow Backups" }] }), { status: 200 });
+        return new Response(JSON.stringify({ files: [{ id: "first", name: firstName }], nextPageToken: "page-2" }), { status: 200 });
+      }
+      if (label === "Google Drive" && target.includes("pageToken=page-2")) {
+        return new Response(JSON.stringify({ files: [{ id: "second", name: secondName }] }), { status: 200 });
+      }
+      if (label === "OneDrive" && target.endsWith("/children?$select=id,name,size,createdDateTime")) {
+        return new Response(JSON.stringify({ value: [{ id: "first", name: firstName }], "@odata.nextLink": "https://graph.microsoft.com/v1.0/next-page" }), { status: 200 });
+      }
+      if (label === "OneDrive" && target === "https://graph.microsoft.com/v1.0/next-page") {
+        return new Response(JSON.stringify({ value: [{ id: "second", name: secondName }] }), { status: 200 });
+      }
+      if (label === "Dropbox" && target.endsWith("/list_folder")) {
+        return new Response(JSON.stringify({ entries: [{ ".tag": "file", id: "first", name: firstName }], has_more: true, cursor: "cursor-2" }), { status: 200 });
+      }
+      if (label === "Dropbox" && target.endsWith("/list_folder/continue") && JSON.parse(String(init?.body)).cursor === "cursor-2") {
+        return new Response(JSON.stringify({ entries: [{ ".tag": "file", id: "second", name: secondName }], has_more: false, cursor: "cursor-2" }), { status: 200 });
+      }
+      throw new Error("Unexpected provider request: " + target);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await factory(accessToken).list();
+    expect(result.map((item) => item.name)).toEqual([firstName, secondName]);
+  });
+
+  it("does not forward a OneDrive bearer token to an untrusted next-page URL", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      value: [],
+      "@odata.nextLink": "https://attacker.example/collect",
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(createOneDriveProvider(accessToken).list()).rejects.toThrow("OneDrive returned an unsafe pagination URL.");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("rejects a forged envelope before making a request", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
