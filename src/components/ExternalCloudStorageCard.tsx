@@ -27,6 +27,7 @@ import {
   decryptExternalFile,
   encryptExternalFile,
 } from "@/lib/storage/encryptedExternalFile";
+import { parseEncryptedExternalFile } from "@/lib/storage/encryptedExternalFile";
 import { exportLocalData, mergeLocalData, parseBackup } from "@/lib/local/backup";
 
 const OWNER_SCOPE = "habitflow-personal-vault";
@@ -42,12 +43,20 @@ const createProvider = (id: ExternalStorageProviderId): EncryptedStorageProvider
   if (id === "onedrive") return createOneDriveProvider(tokenSource);
   return createDropboxProvider(tokenSource);
 };
+interface LocalDirectoryHandle {
+  name: string;
+  getFileHandle(name: string, options: { create: boolean }): Promise<{
+    createWritable(): Promise<{ write(data: string): Promise<void>; close(): Promise<void> }>;
+  }>;
+}
 const safeDownloadName = (value: string) =>
   value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/^\.+$/, "file").slice(0, 180) || "restored-file";
 
 export const ExternalCloudStorageCard = () => {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  const localRestoreRef = useRef<HTMLInputElement>(null);
+  const [localDirectory, setLocalDirectory] = useState<LocalDirectoryHandle | null>(null);
   const [connectedProvider, setConnectedProvider] = useState<ExternalStorageProviderId | null>(null);
   const [objects, setObjects] = useState<RemoteEncryptedObject[]>([]);
   const [passphrase, setPassphrase] = useState("");
@@ -135,6 +144,80 @@ export const ExternalCloudStorageCard = () => {
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+
+  const chooseLocalFolder = async () => {
+    const picker = (window as unknown as { showDirectoryPicker?: (options: { mode: "readwrite" }) => Promise<LocalDirectoryHandle> }).showDirectoryPicker;
+    if (!picker) {
+      toast({ title: "Folder access unavailable", description: "This browser does not support secure folder access. Use the Android SAF companion or a supported desktop browser.", variant: "destructive" });
+      return;
+    }
+    try {
+      const handle = await picker({ mode: "readwrite" });
+      setLocalDirectory(handle);
+      setStatus("Local folder selected for this browser session. No folder contents are read until you choose a backup or restore action.");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      toast({ title: "Could not connect folder", description: error instanceof Error ? error.message : "Choose the folder again.", variant: "destructive" });
+    }
+  };
+
+  const backupFullVaultToLocalFolder = async () => {
+    if (!localDirectory || !validateEncryptionSecret(passphrase)) return;
+    setBusy(true);
+    try {
+      const backup = await exportLocalData();
+      const file = new File([JSON.stringify(backup)], FULL_VAULT_BACKUP_NAME, { type: "application/json" });
+      if (file.size > 25 * 1024 * 1024) throw new Error("Full vault backup exceeds the 25 MB encrypted-file limit.");
+      const encrypted = await encryptExternalFile(file, passphrase, OWNER_SCOPE);
+      const target = await localDirectory.getFileHandle(createOpaqueExternalObjectName(), { create: true });
+      const writable = await target.createWritable();
+      await writable.write(JSON.stringify(encrypted));
+      await writable.close();
+      setStatus("Encrypted full-vault backup saved to the selected folder. No plaintext backup was written.");
+      toast({ title: "Local encrypted backup saved", description: "The folder contains only the encrypted backup file." });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Local folder backup failed.");
+      toast({ title: "Local backup failed", description: error instanceof Error ? error.message : "Your vault was not changed.", variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restoreLocalEncryptedFile = async (file?: File) => {
+    if (!file || !validateEncryptionSecret(passphrase)) return;
+    if (file.size > 36 * 1024 * 1024) {
+      toast({ title: "Backup file too large", description: "The encrypted backup exceeds the supported size.", variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const envelope = parseEncryptedExternalFile(JSON.parse(await file.text()) as unknown);
+      const restored = await decryptExternalFile(envelope, passphrase, OWNER_SCOPE);
+      if (restored.name === FULL_VAULT_BACKUP_NAME) {
+        const parsed = parseBackup(await restored.blob.text());
+        if (!parsed.ok) throw new Error("Full vault backup validation failed: " + parsed.error);
+        await mergeLocalData(parsed.backup);
+        setStatus("Local full-vault backup validated and merged. Existing records were preserved.");
+        toast({ title: "Local vault restored", description: "Records were merged without replacing your current vault." });
+      } else {
+        const url = URL.createObjectURL(restored.blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = safeDownloadName(restored.name);
+        anchor.rel = "noopener";
+        anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        setStatus("Encrypted local file decrypted. Check your browser downloads.");
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Local restore failed.");
+      toast({ title: "Local restore failed", description: "Wrong key, invalid file, or damaged backup. No records were overwritten.", variant: "destructive" });
+    } finally {
+      setBusy(false);
+      if (localRestoreRef.current) localRestoreRef.current.value = "";
     }
   };
 
@@ -261,6 +344,26 @@ export const ExternalCloudStorageCard = () => {
           </div>
           {isOwnerKey(passphrase) && <p className="text-xs text-amber-700">Recovery file contains the key in plaintext. Keep it offline; never upload it beside encrypted backups.</p>}
         </div>
+
+        <div className="space-y-2 rounded-md border p-3">
+          <div className="font-medium text-sm">Local encrypted folder</div>
+          <p className="text-xs text-muted-foreground">Choose a folder you control. HabitFlow writes only encrypted .hfe files there. Folder access is granted by your browser and held for this session.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => void chooseLocalFolder()} disabled={busy}>
+              <Link2 className="h-4 w-4 mr-1" />{localDirectory ? "Change folder" : "Choose local folder"}
+            </Button>
+            {localDirectory && <Button type="button" size="sm" onClick={() => void backupFullVaultToLocalFolder()} disabled={busy || !validateEncryptionSecret(passphrase)}>
+              <ShieldCheck className="h-4 w-4 mr-1" />Backup full vault to folder
+            </Button>}
+            <input ref={localRestoreRef} type="file" accept=".hfe,.json,application/json" className="hidden" onChange={(event) => void restoreLocalEncryptedFile(event.target.files?.[0])} />
+            <Button type="button" size="sm" variant="secondary" onClick={() => localRestoreRef.current?.click()} disabled={busy || !validateEncryptionSecret(passphrase)}>
+              <CloudDownload className="h-4 w-4 mr-1" />Restore encrypted local file
+            </Button>
+          </div>
+          {localDirectory && <p className="text-xs text-muted-foreground">Selected folder: {localDirectory.name}</p>}
+          <p className="text-xs text-muted-foreground">On Android, use the SAF companion for persistent folder permissions. Browser folder access is not silently persisted.</p>
+        </div>
+
         {connectedProvider && (
           <>
             <input
