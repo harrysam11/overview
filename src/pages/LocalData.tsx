@@ -60,6 +60,7 @@ import { migrateFromCloudAccount } from "@/lib/data/cloudMigration";
 import { syncEncryptedCloudVault } from "@/lib/data/encryptedCloudVault";
 import { supabase } from "@/integrations/supabase/client";
 import { LocalVaultLockButton } from "@/components/LocalVaultLockButton";
+import { ExternalCloudStorageCard } from "@/components/ExternalCloudStorageCard";
 
 export const LocalData = () => {
   const navigate = useNavigate();
@@ -466,6 +467,8 @@ export const LocalData = () => {
           </CardContent>
         </Card>
 
+
+        <ExternalCloudStorageCard />
 
         {/* Local to Cloud Migration */}
         <Card className="border-primary/20 bg-primary/5">
