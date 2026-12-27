@@ -83,7 +83,7 @@ describe("external provider OAuth", () => {
   it("fails closed when a public client ID is not configured", async () => {
     vi.stubEnv("VITE_DROPBOX_APP_KEY", "");
     setupBrowser();
-    await expect(beginExternalProviderOAuth("dropbox")).rejects.toThrow("public dropbox client ID");
+    await expect(beginExternalProviderOAuth("dropbox")).rejects.toThrow("Enter and save your public dropbox app ID");
     expect(storage.size).toBe(0);
   });
 });
