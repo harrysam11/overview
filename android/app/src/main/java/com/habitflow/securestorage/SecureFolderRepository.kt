@@ -64,6 +64,7 @@ object SecureFolderRepository {
             }
             encryptedFiles.forEach { document ->
                 var target: DocumentFile? = null
+                var restoredBytes: ByteArray? = null
                 try {
                     val input = context.contentResolver.openInputStream(document.uri)
                         ?: throw IllegalStateException("Could not read encrypted backup.")
@@ -71,6 +72,7 @@ object SecureFolderRepository {
                         JSONObject(String(readBounded(it, 36 * 1024 * 1024), StandardCharsets.UTF_8))
                     }
                     val restored = SecureFolderCrypto.decrypt(json, passphrase)
+                    restoredBytes = restored.bytes
                     val outputName = uniqueName(root, safeFileName(restored.name))
                     target = root.createFile(restored.type, outputName)
                         ?: throw IllegalStateException("Could not create restored file.")
@@ -82,6 +84,8 @@ object SecureFolderRepository {
                 } catch (_: Exception) {
                     target?.delete()
                     failed++
+                } finally {
+                    restoredBytes?.fill(0)
                 }
             }
             OperationResult(completed, 0, failed)

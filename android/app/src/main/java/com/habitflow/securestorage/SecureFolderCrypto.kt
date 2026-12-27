@@ -38,6 +38,8 @@ object SecureFolderCrypto {
             cipher.doFinal(plaintext)
         } finally {
             keyBytes.fill(0)
+            plaintext.fill(0)
+            metadata.fill(0)
         }
         return JSONObject().put("app", APP_ID).put("format", FORMAT).put("version", 1)
             .put("kdf", "PBKDF2-SHA256").put("iterations", ITERATIONS)
@@ -66,20 +68,28 @@ object SecureFolderCrypto {
         } finally {
             keyBytes.fill(0)
         }
-        require(plaintext.size >= 4) { "Encrypted file payload is invalid." }
-        val buffer = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
-        val metadataSize = buffer.int
-        require(metadataSize in 2..1024 && metadataSize <= buffer.remaining()) { "Encrypted file metadata is invalid." }
-        val metadataBytes = ByteArray(metadataSize)
-        buffer.get(metadataBytes)
-        val metadata = JSONObject(String(metadataBytes, StandardCharsets.UTF_8))
-        val content = ByteArray(buffer.remaining())
-        buffer.get(content)
-        require(metadata.optInt("size", -1) == content.size) { "Encrypted file integrity check failed." }
-        val name = metadata.optString("name")
-        val type = metadata.optString("type", "application/octet-stream")
-        require(name.isNotBlank() && name.length <= 255 && type.length <= 255) { "Encrypted file metadata is invalid." }
-        return PlainFile(name, type, content)
+        try {
+            require(plaintext.size >= 4) { "Encrypted file payload is invalid." }
+            val buffer = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
+            val metadataSize = buffer.int
+            require(metadataSize in 2..1024 && metadataSize <= buffer.remaining()) { "Encrypted file metadata is invalid." }
+            val metadataBytes = ByteArray(metadataSize)
+            try {
+                buffer.get(metadataBytes)
+                val metadata = JSONObject(String(metadataBytes, StandardCharsets.UTF_8))
+                val content = ByteArray(buffer.remaining())
+                buffer.get(content)
+                require(metadata.optInt("size", -1) == content.size) { "Encrypted file integrity check failed." }
+                val name = metadata.optString("name")
+                val type = metadata.optString("type", "application/octet-stream")
+                require(name.isNotBlank() && name.length <= 255 && type.length <= 255) { "Encrypted file metadata is invalid." }
+                return PlainFile(name, type, content)
+            } finally {
+                metadataBytes.fill(0)
+            }
+        } finally {
+            plaintext.fill(0)
+        }
     }
 
     fun opaqueName(): String {
