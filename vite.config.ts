@@ -38,7 +38,7 @@ export default defineConfig(({ mode }) => {
           enabled: false,
         },
         workbox: {
-          navigateFallbackDenylist: [/^\\/~oauth/],
+          navigateFallbackDenylist: [/^\/~oauth/],
           globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
         },
         manifest: {
