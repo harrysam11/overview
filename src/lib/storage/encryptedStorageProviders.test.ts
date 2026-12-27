@@ -23,7 +23,7 @@ describe("external provider adapters", () => {
   ])("%s uploads only the encrypted envelope and opaque object name", async (_label, factory) => {
     const encrypted = await envelope();
     const objectName = createOpaqueExternalObjectName();
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
       id: "remote-id", name: objectName, size: 300,
       createdTime: "2026-01-01T00:00:00Z",
       createdDateTime: "2026-01-01T00:00:00Z",
