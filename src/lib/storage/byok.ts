@@ -7,7 +7,7 @@ export const generateOwnerKey = (): string => {
   const bytes = crypto.getRandomValues(new Uint8Array(KEY_BYTES));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return PREFIX + btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return PREFIX + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 };
 
 /** Validate the portable key syntax. Existing 12+ character passphrases remain supported. */
@@ -36,7 +36,7 @@ export const downloadOwnerKeyRecoveryFile = (key: string): void => {
     "",
     key,
     "",
-  ].join("\\n");
+  ].join("\n");
   const blob = new Blob([payload], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
