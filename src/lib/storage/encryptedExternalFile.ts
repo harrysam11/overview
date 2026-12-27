@@ -21,6 +21,12 @@ const envelopeSchema = z.object({
 
 export type EncryptedExternalFile = z.infer<typeof envelopeSchema>;
 
+export const validateEncryptedExternalFile = (value: unknown): EncryptedExternalFile => {
+  const parsed = envelopeSchema.safeParse(value);
+  if (!parsed.success) throw new Error("Only a valid encrypted HabitFlow file envelope can be uploaded.");
+  return parsed.data;
+};
+
 export interface DecryptedExternalFile {
   name: string;
   type: string;
@@ -70,11 +76,6 @@ const aadFor = (ownerScope: string) => {
   return encoder.encode(`${APP_ID}:${FORMAT}:v${VERSION}:${ownerScope}`);
 };
 
-/**
- * Encrypts a file before it is handed to any storage provider.
- * Original name and MIME type are inside the authenticated ciphertext.
- * The provider-facing object name must be generated independently (opaque ID).
- */
 export const encryptExternalFile = async (
   file: File,
   passphrase: string,
@@ -100,7 +101,7 @@ export const encryptExternalFile = async (
     plaintext,
   );
 
-  return {
+  return validateEncryptedExternalFile({
     app: APP_ID,
     format: FORMAT,
     version: VERSION,
@@ -109,7 +110,7 @@ export const encryptExternalFile = async (
     salt: toBase64(salt),
     iv: toBase64(iv),
     ciphertext: toBase64(new Uint8Array(encrypted)),
-  };
+  });
 };
 
 export const decryptExternalFile = async (
@@ -151,7 +152,6 @@ export const decryptExternalFile = async (
   }
 };
 
-/** A provider-safe name; never include the user's original filename or account email. */
 export const createOpaqueExternalObjectName = (): string => {
   const id = toBase64(randomBytes(18)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   return `hf-${id}.hfe`;

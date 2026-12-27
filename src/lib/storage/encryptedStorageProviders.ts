@@ -1,4 +1,7 @@
-import type { EncryptedExternalFile } from "./encryptedExternalFile";
+import {
+  validateEncryptedExternalFile,
+  type EncryptedExternalFile,
+} from "./encryptedExternalFile";
 
 export interface RemoteEncryptedObject {
   id: string;
@@ -6,7 +9,6 @@ export interface RemoteEncryptedObject {
   size?: number;
   createdAt?: string;
 }
-
 export interface EncryptedStorageProvider {
   readonly provider: "google-drive" | "onedrive" | "dropbox";
   list(): Promise<RemoteEncryptedObject[]>;
@@ -15,7 +17,6 @@ export interface EncryptedStorageProvider {
   /** Explicit remote deletion only. Never call during disconnect or local deletion. */
   delete(object: RemoteEncryptedObject): Promise<void>;
 }
-
 export type AccessTokenSource = () => Promise<string>;
 
 const OBJECT_NAME_PATTERN = /^hf-[A-Za-z0-9_-]{20,40}\.hfe$/;
@@ -25,33 +26,23 @@ const safeObjectName = (name: string) => {
 };
 const isOurObjectName = (name: unknown): name is string =>
   typeof name === "string" && OBJECT_NAME_PATTERN.test(name);
-
 const token = async (source: AccessTokenSource) => {
   const value = await source();
   if (!value || value.length > 16_384) throw new Error("Cloud provider is not connected. Reconnect and try again.");
   return value;
 };
-
 const responseOrThrow = async (response: Response, operation: string) => {
   if (!response.ok) throw new Error(`${operation} failed (HTTP ${response.status}). Reconnect the provider or try again.`);
   return response;
 };
-
-const parseEnvelope = async (response: Response): Promise<EncryptedExternalFile> => {
-  const value: unknown = await response.json();
-  if (!value || typeof value !== "object" || (value as { format?: unknown }).format !== "habitflow-encrypted-file") {
-    throw new Error("Provider returned an unsupported encrypted backup.");
-  }
-  return value as EncryptedExternalFile;
-};
+const parseEnvelope = async (response: Response): Promise<EncryptedExternalFile> =>
+  validateEncryptedExternalFile(await response.json());
 
 const parseGoogleFile = (value: any): RemoteEncryptedObject => ({
-  id: String(value.id),
-  name: safeObjectName(String(value.name)),
+  id: String(value.id), name: safeObjectName(String(value.name)),
   size: Number.isFinite(Number(value.size)) ? Number(value.size) : undefined,
   createdAt: typeof value.createdTime === "string" ? value.createdTime : undefined,
 });
-
 export const createGoogleDriveProvider = (getAccessToken: AccessTokenSource): EncryptedStorageProvider => ({
   provider: "google-drive",
   async list() {
@@ -61,16 +52,15 @@ export const createGoogleDriveProvider = (getAccessToken: AccessTokenSource): En
       { headers: { Authorization: `Bearer ${accessToken}` } },
     ), "Google Drive list");
     const data = await response.json();
-    return Array.isArray(data.files)
-      ? data.files.filter((file: any) => isOurObjectName(file.name)).map(parseGoogleFile)
-      : [];
+    return Array.isArray(data.files) ? data.files.filter((f: any) => isOurObjectName(f.name)).map(parseGoogleFile) : [];
   },
   async upload(objectName, envelope) {
     const name = safeObjectName(objectName);
+    const encrypted = validateEncryptedExternalFile(envelope);
     const accessToken = await token(getAccessToken);
     const boundary = `habitflow_${crypto.randomUUID().replace(/-/g, "")}`;
     const metadata = JSON.stringify({ name, mimeType: "application/json", parents: ["appDataFolder"] });
-    const payload = JSON.stringify(envelope);
+    const payload = JSON.stringify(encrypted);
     const body = [
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`,
       `--${boundary}\r\nContent-Type: application/json\r\n\r\n${payload}\r\n`,
@@ -98,14 +88,11 @@ export const createGoogleDriveProvider = (getAccessToken: AccessTokenSource): En
     ), "Google Drive delete");
   },
 });
-
 const parseOneDriveItem = (value: any): RemoteEncryptedObject => ({
-  id: String(value.id),
-  name: safeObjectName(String(value.name)),
+  id: String(value.id), name: safeObjectName(String(value.name)),
   size: Number.isFinite(Number(value.size)) ? Number(value.size) : undefined,
   createdAt: typeof value.createdDateTime === "string" ? value.createdDateTime : undefined,
 });
-
 export const createOneDriveProvider = (getAccessToken: AccessTokenSource): EncryptedStorageProvider => ({
   provider: "onedrive",
   async list() {
@@ -115,16 +102,15 @@ export const createOneDriveProvider = (getAccessToken: AccessTokenSource): Encry
       { headers: { Authorization: `Bearer ${accessToken}` } },
     ), "OneDrive list");
     const data = await response.json();
-    return Array.isArray(data.value)
-      ? data.value.filter((item: any) => isOurObjectName(item.name)).map(parseOneDriveItem)
-      : [];
+    return Array.isArray(data.value) ? data.value.filter((v: any) => isOurObjectName(v.name)).map(parseOneDriveItem) : [];
   },
   async upload(objectName, envelope) {
     const name = safeObjectName(objectName);
+    const encrypted = validateEncryptedExternalFile(envelope);
     const accessToken = await token(getAccessToken);
     const response = await responseOrThrow(await fetch(
       `https://graph.microsoft.com/v1.0/me/drive/special/approot:/${encodeURIComponent(name)}:/content`,
-      { method: "PUT", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify(envelope) },
+      { method: "PUT", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify(encrypted) },
     ), "OneDrive upload");
     return parseOneDriveItem(await response.json());
   },
@@ -144,14 +130,11 @@ export const createOneDriveProvider = (getAccessToken: AccessTokenSource): Encry
     ), "OneDrive delete");
   },
 });
-
 const parseDropboxItem = (value: any): RemoteEncryptedObject => ({
-  id: String(value.id),
-  name: safeObjectName(String(value.name)),
+  id: String(value.id), name: safeObjectName(String(value.name)),
   size: Number.isFinite(Number(value.size)) ? Number(value.size) : undefined,
   createdAt: typeof value.server_modified === "string" ? value.server_modified : undefined,
 });
-
 export const createDropboxProvider = (getAccessToken: AccessTokenSource): EncryptedStorageProvider => ({
   provider: "dropbox",
   async list() {
@@ -163,30 +146,27 @@ export const createDropboxProvider = (getAccessToken: AccessTokenSource): Encryp
     }), "Dropbox list");
     const data = await response.json();
     return Array.isArray(data.entries)
-      ? data.entries.filter((entry: any) => entry[".tag"] === "file" && isOurObjectName(entry.name)).map(parseDropboxItem)
+      ? data.entries.filter((e: any) => e[".tag"] === "file" && isOurObjectName(e.name)).map(parseDropboxItem)
       : [];
   },
   async upload(objectName, envelope) {
     const name = safeObjectName(objectName);
+    const encrypted = validateEncryptedExternalFile(envelope);
     const accessToken = await token(getAccessToken);
     const response = await responseOrThrow(await fetch("https://content.dropboxapi.com/2/files/upload", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/octet-stream",
+        Authorization: `Bearer ${accessToken}`, "Content-Type": "application/octet-stream",
         "Dropbox-API-Arg": JSON.stringify({ path: `/${name}`, mode: "add", autorename: false, mute: true }),
       },
-      body: JSON.stringify(envelope),
+      body: JSON.stringify(encrypted),
     }), "Dropbox upload");
     return parseDropboxItem(await response.json());
   },
   async download(object) {
     const accessToken = await token(getAccessToken);
     const response = await responseOrThrow(await fetch("https://content.dropboxapi.com/2/files/download", {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Dropbox-API-Arg": JSON.stringify({ path: object.id }),
-      },
+      headers: { Authorization: `Bearer ${accessToken}`, "Dropbox-API-Arg": JSON.stringify({ path: object.id }) },
     }), "Dropbox download");
     return parseEnvelope(response);
   },
