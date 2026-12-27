@@ -55,7 +55,7 @@ describe("external provider adapters", () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const target = String(url);
       if (label === "Google Drive" && target.includes("files?spaces=drive") && !target.includes("pageToken=")) {
-        if (target.includes("appProperties")) return new Response(JSON.stringify({ files: [{ id: "folder-id", name: "HabitFlow Backups" }] }), { status: 200 });
+        if (target.includes("pageSize=1")) return new Response(JSON.stringify({ files: [{ id: "folder-id", name: "HabitFlow Backups" }] }), { status: 200 });
         return new Response(JSON.stringify({ files: [{ id: "first", name: firstName }], nextPageToken: "page-2" }), { status: 200 });
       }
       if (label === "Google Drive" && target.includes("pageToken=page-2")) {
