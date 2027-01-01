@@ -30,10 +30,6 @@ const LocalFiles = lazy(() => import("./pages/LocalFiles"));
 const Auth = lazy(() => import("./pages/Auth"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Social = lazy(() => import("./pages/Social"));
-const IdeasBoard = lazy(() => import("./pages/IdeasBoard"));
-const WeeklyPlanner = lazy(() => import("./pages/WeeklyPlanner"));
-const GoalRoadmap = lazy(() => import("./pages/GoalRoadmap"));
-const Diary = lazy(() => import("./pages/Diary"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const OfflineIndicator = lazy(() =>
   import("./components/OfflineIndicator").then((m) => ({ default: m.OfflineIndicator })),
