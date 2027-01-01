@@ -15,7 +15,7 @@ DB_PATH = Path(os.environ.get(
     str(Path.home() / ".local" / "share" / "habitflow" / "habitflow.sqlite3"),
 )).expanduser()
 HOST = "127.0.0.1"
-PORT = 8765
+PORT = int(os.environ.get("HABITFLOW_SQLITE_PORT", "8765"))
 WEB_PORT = int(os.environ.get("HABITFLOW_WEB_PORT", "5173"))
 ALLOWED_ORIGINS = {
     f"http://127.0.0.1:{WEB_PORT}",
