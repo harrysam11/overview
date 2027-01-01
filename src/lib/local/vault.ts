@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getLocalDb, LocalStoreError, type EncryptedVaultRecord } from "./localDb";
+import { isSqliteVaultEnabled, readSqliteVaultRecord, writeSqliteVaultRecord } from "./sqliteVault";
 import {
   BACKUP_APP_ID,
   backupSchema,
@@ -22,6 +23,28 @@ import {
 
 const PBKDF2_ITERATIONS = 310_000;
 const VAULT_ID = "primary" as const;
+
+const readVaultRecord = async (db: Awaited<ReturnType<typeof getLocalDb>>) =>
+  isSqliteVaultEnabled() ? readSqliteVaultRecord() : db.get("vault", VAULT_ID);
+
+const writeVaultRecord = async (
+  db: Awaited<ReturnType<typeof getLocalDb>>,
+  record: EncryptedVaultRecord,
+  expectedRevision: number | null,
+): Promise<boolean> => {
+  if (isSqliteVaultEnabled()) return writeSqliteVaultRecord(record, expectedRevision);
+  const tx = db.transaction("vault", "readwrite");
+  const store = tx.objectStore("vault");
+  const latest = await store.get(VAULT_ID);
+  if (expectedRevision === null ? Boolean(latest) : !latest || latest.revision !== expectedRevision) {
+    tx.abort();
+    try { await tx.done; } catch { /* expected conflict abort */ }
+    return false;
+  }
+  await store.put(record);
+  await tx.done;
+  return true;
+};
 const BACKUP_KIND = "encrypted-backup" as const;
 export const LOCAL_VAULT_CHANGED_EVENT = "habitflow:local-vault-changed";
 export const CLOUD_SYNC_CONFIG_CHANGED_EVENT = "habitflow:cloud-sync-config-changed";
@@ -160,6 +183,25 @@ const migrateLegacyDataAtomically = async (data: LocalVaultData, key: CryptoKey,
   }
 };
 
+const clearLegacyBrowserStoresAfterSqliteMigration = async () => {
+  const db = await getLocalDb();
+  const tx = db.transaction(["habits", "daily_records", "journal_entries"], "readwrite");
+  await Promise.all([
+    tx.objectStore("habits").clear(),
+    tx.objectStore("daily_records").clear(),
+    tx.objectStore("journal_entries").clear(),
+  ]);
+  await tx.done;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("habitflow-lifeos-tasks");
+      localStorage.removeItem("habitflow-lifeos-projects");
+    }
+  } catch {
+    // The encrypted SQLite vault is already committed; stale legacy keys can be removed later.
+  }
+};
+
 const withMutationLock = async <T>(operation: () => Promise<T>): Promise<T> => {
   const lockManager = typeof navigator === "undefined" ? undefined : navigator.locks;
   if (lockManager) return lockManager.request("habitflow-local-vault", { mode: "exclusive" }, operation);
@@ -176,7 +218,10 @@ const withMutationLock = async <T>(operation: () => Promise<T>): Promise<T> => {
 
 export const hasEncryptedVault = async () => {
   const db = await getLocalDb();
-  return Boolean(await db.get("vault", VAULT_ID));
+  const activeRecord = await readVaultRecord(db);
+  if (activeRecord) return true;
+  // Preserve the existing unlock screen while an IndexedDB vault awaits first-run migration.
+  return isSqliteVaultEnabled() ? Boolean(await db.get("vault", VAULT_ID)) : false;
 };
 
 const removeLegacyTaskKeys = () => {
@@ -232,7 +277,15 @@ export const unlockLocalVault = async (passphrase: string, hint?: string | null)
     throw new LocalVaultError("Use a passphrase between 12 and 1,024 characters.");
   }
   const db = await getLocalDb();
-  const encrypted = await db.get("vault", VAULT_ID);
+  let encrypted = await readVaultRecord(db);
+  if (!encrypted && isSqliteVaultEnabled()) {
+    const browserRecord = await db.get("vault", VAULT_ID);
+    if (browserRecord) {
+      const copied = { ...browserRecord, revision: 1 };
+      if (await writeSqliteVaultRecord(copied, null)) encrypted = copied;
+      else encrypted = await readSqliteVaultRecord();
+    }
+  }
   if (encrypted) {
     const parsed = encryptedPayloadSchema.safeParse(encrypted);
     if (!parsed.success) throw new LocalVaultError("The encrypted data format is damaged.");
@@ -249,15 +302,28 @@ export const unlockLocalVault = async (passphrase: string, hint?: string | null)
   const salt = randomBytes(16);
   const key = await deriveKey(passphrase, salt);
   await withMutationLock(async () => {
-    const existing = await db.get("vault", VAULT_ID);
+    const existing = await readVaultRecord(db);
     if (existing) throw new LocalVaultError("Another tab initialized the secure vault. Reload and unlock it.");
-    await migrateLegacyDataAtomically(legacyData, key, salt);
+    if (isSqliteVaultEnabled()) {
+      const payload = await encryptJson(legacyData, key, salt);
+      const created = await writeSqliteVaultRecord({ id: VAULT_ID, ...payload, revision: 1 }, null);
+      if (!created) throw new LocalVaultError("Another tab initialized the SQLite vault. Reload and unlock it.");
+      // Only clear the legacy plaintext stores after the encrypted SQLite record is committed.
+      try {
+        await clearLegacyBrowserStoresAfterSqliteMigration();
+      } catch {
+        // Keep the committed encrypted SQLite vault authoritative if legacy cleanup is blocked.
+      }
+    } else {
+      await migrateLegacyDataAtomically(legacyData, key, salt);
+    }
     if (hint && hint.trim()) {
       await db.put("meta", hint.trim(), "passphrase_hint");
     }
   });
   activeKey = key;
   activeSalt = salt;
+  removeLegacyTaskKeys();
 };
 
 export const changePassphrase = async (newPassphrase: string, newHint?: string | null): Promise<void> => {
@@ -266,7 +332,7 @@ export const changePassphrase = async (newPassphrase: string, newHint?: string |
   }
   const { key } = requireUnlocked();
   const db = await getLocalDb();
-  const currentRecord = await db.get("vault", VAULT_ID);
+  const currentRecord = await readVaultRecord(db);
   if (!currentRecord) throw new LocalVaultError("Encrypted local data could not be found.");
   const currentData = await decryptVaultRecord(currentRecord, key);
   const storedCloudSecret = await db.get("meta", CLOUD_SECRET_META_KEY);
@@ -278,6 +344,19 @@ export const changePassphrase = async (newPassphrase: string, newHint?: string |
   const rewrappedCloudSecret = cloudSecret ? await encryptCloudSecret(cloudSecret, newKey) : null;
 
   await withMutationLock(async () => {
+    if (isSqliteVaultEnabled()) {
+      const saved = await writeSqliteVaultRecord(
+        { id: VAULT_ID, ...payload, revision: (currentRecord.revision ?? 0) + 1 },
+        currentRecord.revision ?? 0,
+      );
+      if (!saved) throw new LocalVaultError("Another tab changed the vault. Please retry.");
+      if (rewrappedCloudSecret) await db.put("meta", rewrappedCloudSecret, CLOUD_SECRET_META_KEY);
+      if (newHint !== undefined) {
+        if (newHint && newHint.trim()) await db.put("meta", newHint.trim(), "passphrase_hint");
+        else await db.delete("meta", "passphrase_hint");
+      }
+      return;
+    }
     const tx = db.transaction(["vault", "meta"], "readwrite");
     const vaultStore = tx.objectStore("vault");
     const metaStore = tx.objectStore("meta");
@@ -285,11 +364,8 @@ export const changePassphrase = async (newPassphrase: string, newHint?: string |
     if (rewrappedCloudSecret) await metaStore.put(rewrappedCloudSecret, CLOUD_SECRET_META_KEY);
     await vaultStore.put({ id: VAULT_ID, ...payload, revision: (latest?.revision ?? 0) + 1 });
     if (newHint !== undefined) {
-      if (newHint && newHint.trim()) {
-        await metaStore.put(newHint.trim(), "passphrase_hint");
-      } else {
-        await metaStore.delete("passphrase_hint");
-      }
+      if (newHint && newHint.trim()) await metaStore.put(newHint.trim(), "passphrase_hint");
+      else await metaStore.delete("passphrase_hint");
     }
     await tx.done;
   });
@@ -401,7 +477,7 @@ const decryptVaultRecord = async (record: EncryptedVaultRecord, key: CryptoKey):
 export const readVaultData = async (): Promise<LocalVaultData> => {
   const { key } = requireUnlocked();
   const db = await getLocalDb();
-  const record = await db.get("vault", VAULT_ID);
+  const record = await readVaultRecord(db);
   if (!record) throw new LocalVaultError("Encrypted local data could not be found.");
   try {
     return await decryptVaultRecord(record, key);
@@ -415,7 +491,7 @@ export const updateVaultData = async (update: (data: LocalVaultData) => LocalVau
   return withMutationLock(async () => {
     const db = await getLocalDb();
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const record = await db.get("vault", VAULT_ID);
+      const record = await readVaultRecord(db);
       if (!record) throw new LocalVaultError("Encrypted local data could not be found.");
       const current = await decryptVaultRecord(record, key);
       const proposed = localVaultDataSchema.parse(update(current));
@@ -441,16 +517,12 @@ export const updateVaultData = async (update: (data: LocalVaultData) => LocalVau
       }
       const safeNext = applySyncTombstones(proposed, Array.from(tombstones.values()));
       const payload = await encryptJson(safeNext, key, salt);
-      const tx = db.transaction("vault", "readwrite");
-      const store = tx.objectStore("vault");
-      const latest = await store.get(VAULT_ID);
-      if (!latest || latest.revision !== record.revision) {
-        tx.abort();
-        try { await tx.done; } catch { /* expected conflict abort */ }
-        continue;
-      }
-      await store.put({ id: VAULT_ID, ...payload, revision: (latest.revision ?? 0) + 1 });
-      await tx.done;
+      const saved = await writeVaultRecord(
+        db,
+        { id: VAULT_ID, ...payload, revision: (record.revision ?? 0) + 1 },
+        record.revision ?? 0,
+      );
+      if (!saved) continue;
       if (options.emitChange !== false) notifyVaultChanged();
       return safeNext;
     }
