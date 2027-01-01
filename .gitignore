@@ -29,3 +29,12 @@ dist-ssr
 # Self-hosted private credentials and generated local CA certificate
 /secrets/
 /.env
+
+# Local HabitFlow databases and encrypted backup snapshots
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.age
