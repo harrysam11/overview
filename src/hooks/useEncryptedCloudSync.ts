@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef } from "react";
-import { supabase } from "@/integrations/supabase/client";
-import { syncEncryptedCloudVault } from "@/lib/data/encryptedCloudVault";
 import {
   CLOUD_SYNC_CONFIG_CHANGED_EVENT,
   LOCAL_VAULT_CHANGED_EVENT,
@@ -8,9 +6,11 @@ import {
 } from "@/lib/local/vault";
 
 /**
- * The encrypted local vault is itself the durable offline queue. We upload a
- * fresh encrypted snapshot when local data changes and the device is online.
- * Sync is foreground-only and only runs while the local vault is unlocked.
+ * Optional encrypted cloud sync for a local-first vault.
+ *
+ * IMPORTANT: Supabase modules are dynamically imported only after a cloud
+ * sync passphrase has been configured. This keeps the local-only app bootable
+ * without Supabase environment variables (which are intentionally optional).
  */
 export const useEncryptedCloudSync = (): void => {
   const syncing = useRef(false);
@@ -31,6 +31,13 @@ export const useEncryptedCloudSync = (): void => {
       const passphrase = await getCloudSyncPassphrase();
       if (!passphrase) return;
 
+      // Do not evaluate the Supabase client during React's initial module load.
+      // Local Termux installs intentionally work without cloud credentials.
+      const [{ supabase }, { syncEncryptedCloudVault }] = await Promise.all([
+        import("@/integrations/supabase/client"),
+        import("@/lib/data/encryptedCloudVault"),
+      ]);
+
       const { data, error } = await supabase.auth.getSession();
       if (error || !data.session) return;
 
@@ -41,8 +48,7 @@ export const useEncryptedCloudSync = (): void => {
         retryTimer.current = null;
       }
     } catch (error) {
-      // Local writes are already committed in the encrypted IndexedDB vault.
-      // A later online/focus/change event retries without discarding anything.
+      // Local writes are already committed in the encrypted vault.
       console.warn("Encrypted cloud sync is pending:", error);
       if (navigator.onLine && retryTimer.current === null) {
         const delay = retryDelay.current;
@@ -80,11 +86,6 @@ export const useEncryptedCloudSync = (): void => {
     window.addEventListener("focus", scheduleSync);
     document.addEventListener("visibilitychange", handleVisibility);
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session) scheduleSync();
-    });
-    scheduleSync();
-
     return () => {
       if (debounceTimer.current !== null) window.clearTimeout(debounceTimer.current);
       if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
@@ -93,7 +94,6 @@ export const useEncryptedCloudSync = (): void => {
       window.removeEventListener("online", scheduleSync);
       window.removeEventListener("focus", scheduleSync);
       document.removeEventListener("visibilitychange", handleVisibility);
-      authListener.subscription.unsubscribe();
     };
   }, [syncNow]);
 };
