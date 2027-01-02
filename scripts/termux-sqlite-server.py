@@ -25,6 +25,7 @@ WEB_PORT = int(os.environ.get("HABITFLOW_WEB_PORT", "5173"))
 BACKUP_DIR = Path(os.environ.get("HABITFLOW_BACKUP_DIR", str(DB_PATH.parent / "backups"))).expanduser()
 BACKUP_INTERVAL_SECONDS = 6 * 60 * 60
 BACKUP_RETENTION_DAYS = 30
+BACKUP_LOCK = threading.Lock()
 ALLOWED_ORIGINS = {
     f"http://127.0.0.1:{WEB_PORT}",
     f"http://localhost:{WEB_PORT}",
@@ -58,15 +59,20 @@ def initialize():
         pass
 
 
-def create_verified_backup():
-    """Create an atomic, verified SQLite snapshot outside the source repository."""
+def create_verified_backup(create_snapshot=True):
+    """Create an atomic, verified SQLite backup outside the source repository."""
+    with BACKUP_LOCK:
+        _create_verified_backup(create_snapshot)
+
+
+def _create_verified_backup(create_snapshot):
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(BACKUP_DIR, 0o700)
     except OSError:
         pass
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     snapshot = BACKUP_DIR / f"habitflow-{stamp}.sqlite3"
     fd, temporary_name = tempfile.mkstemp(prefix=".habitflow-backup-", suffix=".tmp", dir=BACKUP_DIR)
     os.close(fd)
@@ -82,11 +88,16 @@ def create_verified_backup():
             os.chmod(temporary, 0o600)
         except OSError:
             pass
-        os.replace(temporary, snapshot)
+        if create_snapshot:
+            os.replace(temporary, snapshot)
+            source_for_latest = snapshot
+        else:
+            source_for_latest = temporary
 
         # A stable latest copy makes manual recovery straightforward.
         latest_tmp = BACKUP_DIR / ".latest.sqlite3.tmp"
-        shutil.copy2(snapshot, latest_tmp)
+        shutil.copy2(source_for_latest, latest_tmp)
+        temporary.unlink(missing_ok=True)
         try:
             os.chmod(latest_tmp, 0o600)
         except OSError:
@@ -99,7 +110,7 @@ def create_verified_backup():
             if old.stat().st_mtime < cutoff or len(snapshots) > 120:
                 old.unlink(missing_ok=True)
                 snapshots.remove(old)
-        print(f"HabitFlow verified backup created: {snapshot}")
+        print("HabitFlow verified backup updated.")
     except Exception:
         temporary.unlink(missing_ok=True)
         (BACKUP_DIR / ".latest.sqlite3.tmp").unlink(missing_ok=True)
@@ -225,6 +236,11 @@ class Handler(BaseHTTPRequestHandler):
                         (new_revision, serialized),
                     )
                 db.commit()
+            # Refresh the recovery copy after every committed vault write.
+            try:
+                create_verified_backup(create_snapshot=False)
+            except Exception as exc:
+                print(f"WARNING: latest HabitFlow backup refresh failed: {exc}")
             self.reply(200, {"ok": True, "revision": new_revision})
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self.reply(400, {"error": "invalid_request", "message": str(exc)})
