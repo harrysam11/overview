@@ -30,6 +30,9 @@ chmod 700 "$(dirname "$DB")"
 export HABITFLOW_DB="$DB"
 export HABITFLOW_WEB_PORT="$PORT"
 
+# Use HabitFlow-specific Age identity; never reuse another project's key.
+export HABITFLOW_AGE_IDENTITY="${HABITFLOW_AGE_IDENTITY:-$HOME/.config/age/habitflow-backup.key}"
+
 if python3 -c 'import sys,urllib.request; urllib.request.urlopen("http://127.0.0.1:"+sys.argv[1]+"/health",timeout=1)' "$API_PORT" >/dev/null 2>&1; then
   echo "A HabitFlow SQLite service is already listening on port $API_PORT." >&2
   echo "Stop the other service before starting this instance." >&2
