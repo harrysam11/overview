@@ -38,8 +38,24 @@ fi
 
 python3 scripts/termux-sqlite-server.py &
 API_PID=$!
+sync_worker() {
+  # Allow the SQLite service's startup snapshot to finish before the first upload.
+  while true; do
+    sleep 20
+    if bash "$ROOT/scripts/termux-backup-github.sh"; then
+      :
+    else
+      echo "HabitFlow GitHub backup sync is not ready; local SQLite backups remain available." >&2
+    fi
+    sleep 21600
+  done
+}
+sync_worker &
+SYNC_PID=$!
+
 cleanup() {
-  kill "$API_PID" 2>/dev/null || true
+  kill "$SYNC_PID" "$API_PID" 2>/dev/null || true
+  wait "$SYNC_PID" 2>/dev/null || true
   wait "$API_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
@@ -59,5 +75,6 @@ echo "HabitFlow SQLite database: $DB"
 echo "HabitFlow web app: http://127.0.0.1:$PORT"
 echo "SQLite API is loopback-only on port $API_PORT."
 echo "Keep Termux open while using HabitFlow. Stop with Ctrl+C."
+echo "Encrypted GitHub backup sync: startup + every 6 hours (when age and gh are configured)."
 
 VITE_HABITFLOW_SQLITE=1 npm run dev -- --host 127.0.0.1 --port "$PORT" --strictPort
