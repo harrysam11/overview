@@ -5,6 +5,11 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import shutil
+import tempfile
+import threading
+import time
+from datetime import datetime, timezone
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +22,9 @@ DB_PATH = Path(os.environ.get(
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("HABITFLOW_SQLITE_PORT", "8765"))
 WEB_PORT = int(os.environ.get("HABITFLOW_WEB_PORT", "5173"))
+BACKUP_DIR = Path(os.environ.get("HABITFLOW_BACKUP_DIR", str(DB_PATH.parent / "backups"))).expanduser()
+BACKUP_INTERVAL_SECONDS = 6 * 60 * 60
+BACKUP_RETENTION_DAYS = 30
 ALLOWED_ORIGINS = {
     f"http://127.0.0.1:{WEB_PORT}",
     f"http://localhost:{WEB_PORT}",
@@ -48,6 +56,64 @@ def initialize():
         os.chmod(DB_PATH, 0o600)
     except OSError:
         pass
+
+
+def create_verified_backup():
+    """Create an atomic, verified SQLite snapshot outside the source repository."""
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(BACKUP_DIR, 0o700)
+    except OSError:
+        pass
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    snapshot = BACKUP_DIR / f"habitflow-{stamp}.sqlite3"
+    fd, temporary_name = tempfile.mkstemp(prefix=".habitflow-backup-", suffix=".tmp", dir=BACKUP_DIR)
+    os.close(fd)
+    temporary = Path(temporary_name)
+    try:
+        with closing(connect()) as source, closing(sqlite3.connect(str(temporary))) as target:
+            source.backup(target)
+            result = target.execute("PRAGMA integrity_check").fetchone()
+            if not result or result[0] != "ok":
+                raise sqlite3.DatabaseError(f"backup integrity check failed: {result}")
+            target.commit()
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        os.replace(temporary, snapshot)
+
+        # A stable latest copy makes manual recovery straightforward.
+        latest_tmp = BACKUP_DIR / ".latest.sqlite3.tmp"
+        shutil.copy2(snapshot, latest_tmp)
+        try:
+            os.chmod(latest_tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(latest_tmp, BACKUP_DIR / "latest.sqlite3")
+
+        cutoff = time.time() - BACKUP_RETENTION_DAYS * 24 * 60 * 60
+        snapshots = sorted(BACKUP_DIR.glob("habitflow-*.sqlite3"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in snapshots:
+            if old.stat().st_mtime < cutoff or len(snapshots) > 120:
+                old.unlink(missing_ok=True)
+                snapshots.remove(old)
+        print(f"HabitFlow verified backup created: {snapshot}")
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        (BACKUP_DIR / ".latest.sqlite3.tmp").unlink(missing_ok=True)
+        raise
+
+
+def backup_worker():
+    # Back up once on startup, then every six hours while the Termux service runs.
+    while True:
+        try:
+            create_verified_backup()
+        except Exception as exc:
+            print(f"WARNING: HabitFlow backup failed: {exc}")
+        time.sleep(BACKUP_INTERVAL_SECONDS)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -171,4 +237,6 @@ if __name__ == "__main__":
     initialize()
     print(f"HabitFlow encrypted SQLite API listening on http://{HOST}:{PORT}")
     print(f"SQLite database: {DB_PATH}")
+    print(f"Automatic verified backups: {BACKUP_DIR} (every 6 hours; 30-day retention)")
+    threading.Thread(target=backup_worker, name="habitflow-backups", daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
