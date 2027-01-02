@@ -45,7 +45,7 @@ encrypt_one() {
 
 encrypt_one "$BACKUP_DIR/latest.sqlite3" "$STAGE/backups/latest/habitflow.sqlite3.age"
 
-mapfile -t SNAPSHOTS < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'habitflow-*.sqlite3' -printf '%T@ %p\n' | sort -nr | head -n "$KEEP_SNAPSHOTS" | cut -d' ' -f2-)
+mapfile -t SNAPSHOTS < <(ls -1t "$BACKUP_DIR"/habitflow-*.sqlite3 2>/dev/null | head -n "$KEEP_SNAPSHOTS")
 for source in "${SNAPSHOTS[@]}"; do
   name="$(basename "$source" .sqlite3)"
   encrypt_one "$source" "$STAGE/backups/snapshots/$name.sqlite3.age"
