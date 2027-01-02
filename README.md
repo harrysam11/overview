@@ -163,3 +163,30 @@ ls -lh ~/.local/share/habitflow/backups/
 ```
 
 To restore, stop HabitFlow first, preserve the current database as a separate copy, then copy a verified snapshot to `~/.local/share/habitflow/habitflow.sqlite3`. Never restore over a running SQLite service.
+
+
+### Private GitHub disaster-recovery sync (Termux)
+
+The optional uploader in `scripts/termux-backup-github.sh` encrypts verified local SQLite backups with `age`, writes a SHA-256 sidecar for every encrypted file, and pushes them to the separate private repository `harrysam11/habitflow-db-backups` on the `encrypted-backups` branch. The Termux launcher attempts a sync after startup and every six hours while it remains running. The source repository and live database are not uploaded.
+
+Install the Termux tools once:
+
+```bash
+pkg install age git gh coreutils
+gh auth login -h github.com -p https -w
+```
+
+The uploader derives the public age recipient from the existing private identity file at `~/.config/age/keys.txt`. Keep that identity file private and maintain a separate safe copy. If your existing identity is stored elsewhere, set `HABITFLOW_AGE_IDENTITY` to its actual path in your Termux shell environment before starting HabitFlow. Do not put the private identity or GitHub token in the repository.
+
+The uploader publishes the latest verified backup plus the 30 newest timestamped local snapshots. It uses a dedicated orphan branch whose contents are refreshed on each upload, avoiding an ever-growing commit history of full database copies. It refuses encrypted files larger than 90 MiB. The repository's `main` branch and README remain intact.
+
+To run a sync manually:
+
+```bash
+cd ~/overview
+bash scripts/termux-backup-github.sh
+```
+
+To verify a remote file, download its matching `.sha256` file and run `sha256sum -c filename.age.sha256` in the same directory. Restore requires the matching age private identity and a verified checksum; never replace the live database until the decrypted SQLite file passes `PRAGMA integrity_check`.
+
+**Important:** Automatic remote sync only succeeds when Termux has network access, the age identity exists at the configured path, and `gh auth` is valid. Check the Termux startup output for the uploader's `SUCCESS` line. Local on-device backups continue to work independently if remote sync is unavailable.
