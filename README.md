@@ -140,3 +140,26 @@ npm test
 ## 🛡️ License
 
 This project is open source and available under the [MIT License](LICENSE).
+
+---
+
+## 💾 Termux SQLite Persistence & Backups
+
+The Termux launcher stores the encrypted vault database outside the Git checkout:
+
+- Database: `~/.local/share/habitflow/habitflow.sqlite3`
+- Backups: `~/.local/share/habitflow/backups/`
+- Stable recovery copy: `backups/latest.sqlite3`
+- Timestamped snapshots: `backups/habitflow-YYYYMMDDTHHMMSSZ.sqlite3`
+
+The SQLite service uses WAL journaling and `synchronous=FULL`. It creates a SQLite-consistent snapshot at service startup and every six hours while the service is running. Each snapshot is checked with `PRAGMA integrity_check` before being published; snapshots are retained for up to 30 days (with a 120-snapshot cap). The backup folder is outside the repository, so `git pull`, source-code updates, and rebuilding the web app do not overwrite the database or its backups.
+
+**Important:** These are on-device backups. They protect against app/code changes and many database-level failures, but not loss, theft, damage, or factory reset of the phone. For disaster recovery, periodically copy the entire `~/.local/share/habitflow/backups/` folder to a separate device or private cloud location. Do not put the live SQLite database in Git; only copy verified backups, and keep the vault passphrase safe because backups contain encrypted data that cannot be recovered without it.
+
+To inspect backup files in Termux:
+
+```bash
+ls -lh ~/.local/share/habitflow/backups/
+```
+
+To restore, stop HabitFlow first, preserve the current database as a separate copy, then copy a verified snapshot to `~/.local/share/habitflow/habitflow.sqlite3`. Never restore over a running SQLite service.
